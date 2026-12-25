@@ -56,14 +56,14 @@ for _d in (BOOKS_DIR, CACHE_DIR, UPLOAD_DIR):
     os.makedirs(_d, exist_ok=True)
 
 MAX_UPLOAD = 500 * 1024 * 1024   # 500 ميجابايت
-ANALYSIS_DPI = 120
+ANALYSIS_DPI = 100
 OCR_DPI = 110
 DISPLAY_DPI = 110
-HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "2.5"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)؛ 2.5ث توازن بين السرعة وعدم مضاعفة التكلفة
+HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "6"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)؛ 2.5ث توازن بين السرعة وعدم مضاعفة التكلفة
 WEB_SEARCH = os.environ.get("WEB_SEARCH", "1") == "1"   # بحث قوقل/الإنترنت للتحقق قبل الإجابة (اضبطه 0 لإيقافه)
-WEB_TIMEOUT = float(os.environ.get("WEB_TIMEOUT", "6"))   # أقصى انتظار لبحث الويب؛ لا ننتظره أصلاً إذا وُجدت صفحة قوية محلياً (انظر answer_question)
-CAND_PAGES = 4                   # أقوى 4 صفحات مرشحة فقط: مدخلات أقل = رد أسرع وأرخص، والترتيب المحلي+المرادفات يجعلها كافية عادة
-MAX_IMG_PAGES = 3                # أقصى صفحات تُرسل كصور في الكتب الكبيرة
+WEB_TIMEOUT = float(os.environ.get("WEB_TIMEOUT", "2.5"))   # أقصى انتظار لبحث الويب؛ لا ننتظره أصلاً إذا وُجدت صفحة قوية محلياً (انظر answer_question)
+CAND_PAGES = 3                   # أقوى 4 صفحات مرشحة فقط: مدخلات أقل = رد أسرع وأرخص، والترتيب المحلي+المرادفات يجعلها كافية عادة
+MAX_IMG_PAGES = 2                # أقصى صفحات تُرسل كصور في الكتب الكبيرة
 SMALL_DOC = 8                    # ملف بهذا الحجم أو أقل: يقرأ الموديل كل صفحاته مباشرة
 TEXT_PAGES = 3                   # عدد الصفحات المرسلة للموديل في الكتب النصية
 IEN_URL = "https://ien.edu.sa"
@@ -563,6 +563,15 @@ class DocIndex:
     def __init__(self, norm_pages, lens, scanned, ocr_done):
         self.norm, self.len = norm_pages, lens
         self.scanned, self.ocr_done = set(scanned), set(ocr_done)
+        self._comp = None
+        self._comp_ver = -1
+
+    def compact(self):
+        ver = len(self.ocr_done)
+        if self._comp is None or self._comp_ver != ver:
+            self._comp = [p.replace(" ", "") for p in self.norm]
+            self._comp_ver = ver
+        return self._comp
 
     def pending(self):
         return sorted(self.scanned - self.ocr_done)
@@ -585,8 +594,28 @@ _ANS_CACHE = OrderedDict()
 _ANS_LOCK = threading.Lock()
 
 
+_BOOK_FP = {}
+_BOOK_FP_LOCK = threading.Lock()
+
+
 def book_key(path):
-    return f"{os.path.basename(path)}:{int(os.path.getmtime(path))}:{os.path.getsize(path)}"
+    """بصمة محتوى الملف مفتاحاً للفهرس/الكاش، تُحسب مرة واحدة لكل نسخة ملف
+    (تُخزَّن بذاكرة العملية بمفتاح الحجم+وقت التعديل) فلا يُعاد تجهيز كتاب مجهّز."""
+    st = os.stat(path)
+    sig = (os.path.abspath(path), st.st_size, int(st.st_mtime))
+    with _BOOK_FP_LOCK:
+        fp = _BOOK_FP.get(sig)
+    if fp:
+        return fp
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    fp = h.hexdigest()
+    with _BOOK_FP_LOCK:
+        _BOOK_FP.clear()
+        _BOOK_FP[sig] = fp
+    return fp
 
 
 def _cache_file(key):
@@ -678,6 +707,7 @@ def _ocr_worker(path, key, idx):
                 for pi, text in f.result().items():
                     if 0 <= pi < len(idx.norm) and text:
                         idx.norm[pi] = norm(text)
+                        idx._comp = None
                         idx.len[pi] = len(text)
                         idx.ocr_done.add(pi)
             except Exception as e:
@@ -723,11 +753,12 @@ def _proximity(page_norm, toks):
     return min(bonus, 5.0)
 
 
-def rank_pages(norm_pages, query, top_n=5):
+def rank_pages(norm_pages, query, top_n=5, comp=None):
     toks = query_tokens(query)
     if not toks:
         return [], 0.0
-    comp = [p.replace(" ", "") for p in norm_pages]   # بعض كتب الوزارة فيها مسافات خاطئة داخل الكلمات
+    if comp is None:
+        comp = [p.replace(" ", "") for p in norm_pages]   # بعض كتب الوزارة فيها مسافات خاطئة داخل الكلمات
     n = len(comp)
     df = {t: sum(1 for p in comp if t in p) for t in toks}
     scored = []
@@ -819,70 +850,118 @@ def _rects_of_matched(page, matched):
         inside = [w for w in all_words if (w[5], w[6]) == key
                   and r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
                   and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) - len(ws) > max(4, len(ws)):
+        if len(inside) - len(ws) > max(8, len(ws) * 2):
             return []
         rects.append(r)
     rects.sort(key=lambda r: (r.y0, r.x0))
     return rects
 
 
+def _word_forms(raw):
+    """صور مقارنة الكلمة: كما هي، ومعكوسة الحروف (طبقات نص عربية مقلوبة)، وبلا مسافات."""
+    n = norm(raw).replace(" ", "")
+    forms = {n, n[::-1]}
+    r = norm((raw or "")[::-1]).replace(" ", "")
+    forms.add(r)
+    return {f for f in forms if f}
+
+
+def _sim_forms(nt_word, forms):
+    for f in forms:
+        if f == nt_word:
+            return 2
+    for f in forms:
+        if len(nt_word) >= 4 and len(f) >= 4 and (nt_word in f or f in nt_word) and abs(len(nt_word) - len(f)) <= 2:
+            return 1
+        if len(nt_word) >= 4 and abs(len(nt_word) - len(f)) <= 1 and f[:1] == nt_word[:1]:
+            prev = list(range(len(f) + 1))
+            for i, ca in enumerate(nt_word, 1):
+                cur = [i]
+                for j, cb in enumerate(f, 1):
+                    cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+                prev = cur
+            if prev[-1] <= 2:
+                return 1
+    return 0
+
+
 def locate_rects(page, exact_text):
-    """يحدّد جملة الإجابة في طبقة نص PDF بمطابقة مرنة لكن موثوقة: تطبيع عربي شامل،
-    تجاهل رصاصات/أرقام، سماح باختلاف كلمة أو كلمتين وبانقسام/التصاق كلمات وبترتيب RTL جزئي،
-    بشرط أغلب كلمات الجملة متجاورة في نفس الأسطر/الفقرة. الإطار حول كلمات الجملة وحدها."""
-    nt=[x for x in norm(exact_text).split() if x and not x.isdigit()]
-    m=len(nt)
-    if m<2: return []
-    def sim(a,b):
-        if a==b: return 2
-        if len(a)>=4 and len(b)>=4 and (a in b or b in a) and abs(len(a)-len(b))<=2: return 1
-        # اختلاف حرف/حرفين (همزة/ة/ى أو استخراج PDF)
-        if len(a)>=4 and abs(len(a)-len(b))<=1:
-            # مسافة تحرير بسيطة بحد 2
-            prev=list(range(len(b)+1))
-            for i,ca in enumerate(a,1):
-                cur=[i]
-                for j,cb in enumerate(b,1):
-                    cur.append(min(prev[j]+1,cur[j-1]+1,prev[j-1]+(ca!=cb)))
-                prev=cur
-            if prev[-1]<=2: return 1
-        return 0
-    need=max(2,int(m*0.7+0.999)) if m>=5 else m-1
-    best=None
+    """يحدّد جملة الإجابة في طبقة نص PDF. الجملة موجودة بالصفحة فالتحديد إلزامي:
+    مطابقة بأي ترتيب كلمات (RTL معكوس كلياً أو جزئياً) وبأي اتجاه حروف، بنافذة متجاورة
+    في نفس الأسطر/الفقرة؛ ثم مقطع مميز قصير (3-4 كلمات) يُوسَّع؛ ثم أقرب سطر.
+    كلمات مبعثرة بعيدة لا تجتمع في نافذة واحدة فتُرفض. الإطار حول كلمات الجملة وحدها."""
+    nt = [x for x in norm(exact_text).split() if x and not x.isdigit()]
+    m = len(nt)
+    if m < 2:
+        return []
+    distinctive = {i for i, w in enumerate(nt) if len(w) >= 3 and w not in _STOP}
+    need = max(2, int(m * 0.7 + 0.999)) if m >= 5 else m - 1
+    best = None        # (hits, distinctive_hits, -span, matched)
+    fallback = None
+    seen = set()
     for seq in _word_seqs(page):
-        # أسقط الرصاصات والأرقام المفردة من التسلسل
-        seq=[w for w in seq if norm(w[4]).replace(" ","") and not norm(w[4]).replace(" ","").isdigit()]
-        nw=[norm(w[4]).replace(" ","") for w in seq]
-        for length in range(max(2,m-2),m+5):
-            for i in range(len(nw)-length+1):
-                window=nw[i:i+length]
-                # أفضل محاذاة متتابعة (LCS مرن) بين الجملة والنافذة
-                dp=[[0]*(length+1) for _ in range(m+1)]; choice={}
-                for a in range(1,m+1):
-                    for b in range(1,length+1):
-                        v=sim(nt[a-1],window[b-1])
-                        opts=[(dp[a-1][b],0),(dp[a][b-1],1),(dp[a-1][b-1]+v,2 if v else 3)]
-                        dp[a][b],choice[(a,b)]=max(opts)
-                score=dp[m][length]
-                hits=score//2 + (score%2)  # تقريب عدد الكلمات المطابقة/القريبة
-                if hits<need: continue
-                # استرجع الكلمات المطابقة
-                a,b=m,length; matched=[]
-                while a>0 and b>0:
-                    c=choice.get((a,b),0)
-                    if c==2:
-                        matched.append(seq[i+b-1]); a-=1; b-=1
-                    elif c==1: b-=1
-                    else: a-=1
-                matched.reverse()
-                if len(matched)<need: continue
-                if len({(w[5],w[6]) for w in matched})>3: continue
-                # تجاور: فجوات كبيرة داخل النافذة ترفض (كلمات مبعثرة)
-                if length-len(matched)>4: continue
-                cand=(score,len(matched),-abs(length-m),matched)
-                if best is None or cand[:3]>best[:3]: best=cand
-    if best is None: return []
-    return _rects_of_matched(page,best[3])
+        seq = [w for w in seq if norm(w[4]).replace(" ", "") and not norm(w[4]).replace(" ", "").isdigit()]
+        sig = tuple(id(w) for w in seq)
+        if sig in seen or not seq:
+            continue
+        seen.add(sig)
+        forms = [_word_forms(w[4]) for w in seq]
+        # لكل كلمة صفحة: أي كلمات الجملة تطابقها وبأي قوة
+        matches = []
+        for f in forms:
+            d = {}
+            for a, tw in enumerate(nt):
+                v = _sim_forms(tw, f)
+                if v:
+                    d[a] = v
+            matches.append(d)
+        for length in {min(len(seq), m + 3), min(len(seq), m)}:
+            if length < 2:
+                continue
+            counts = [0] * m
+            for j in range(length):
+                for a in matches[j]:
+                    counts[a] += 1
+            for i in range(len(seq) - length + 1):
+                if i:
+                    for a in matches[i - 1]:
+                        counts[a] -= 1
+                    for a in matches[i + length - 1]:
+                        counts[a] += 1
+                hits = sum(1 for c in counts if c)
+                dhits = sum(1 for a in distinctive if counts[a])
+                if hits < 3 and hits < need:
+                    continue
+                # اختر كلمة صفحة مميزة لكل كلمة جملة مطابقة (الأقوى أولاً)
+                used_idx, matched = set(), []
+                order = sorted(range(i, i + length), key=lambda j: -max(matches[j].values(), default=0))
+                taken = set()
+                for j in order:
+                    cand = [a for a in matches[j] if a not in taken]
+                    if cand:
+                        a = max(cand, key=lambda a: matches[j][a])
+                        taken.add(a)
+                        used_idx.add(j)
+                        matched.append(seq[j])
+                if len(matched) < 2:
+                    continue
+                if len({(w[5], w[6]) for w in matched}) > 3:
+                    continue
+                span = (max(used_idx) - min(used_idx) + 1) if used_idx else length
+                if span - len(matched) > 5:
+                    continue    # فجوات كبيرة = كلمات مبعثرة
+                cand = (len(taken), dhits, -span, matched)
+                if len(taken) >= need:
+                    if best is None or cand[:3] > best[:3]:
+                        best = cand
+                elif dhits >= 3 and len(taken) >= 3:   # مقطع مميز قصير متجاور يكفي احتياطاً
+                    if fallback is None or cand[:3] > fallback[:3]:
+                        fallback = cand
+    chosen = best or fallback
+    if chosen is None:
+        return []
+    return _rects_of_matched(page, chosen[3])
+
 
 def _validated_box_rects(page, rects):
     """BOXES من الموديل احتياط أخير فقط، وبعد تحقق صارم: يُقلَّص كل صندوق لكلمات النص داخله فعلاً،
@@ -1053,11 +1132,12 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
     pending, nxt, result = set(), 0, None
     try:
         while result is None and (pending or nxt < len(attempts)):
-            if not pending or False:
+            if not pending:
                 pending.add(ex.submit(one, *attempts[nxt]))
                 nxt += 1
-            done, _ = wait(pending, timeout=hedge if nxt < len(attempts) else None, return_when=FIRST_COMPLETED)
-            if not done:                       # تأخر الأول: أطلق التالي بالتوازي
+            can_hedge = nxt < len(attempts) and nxt < 2   # hedge واحد فقط: لا إطلاق متوازٍ متكرر
+            done, _ = wait(pending, timeout=hedge if can_hedge else None, return_when=FIRST_COMPLETED)
+            if not done:                       # تأخر الأول: أطلق الثاني بالتوازي مرة واحدة
                 pending.add(ex.submit(one, *attempts[nxt]))
                 nxt += 1
                 continue
@@ -1075,9 +1155,27 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
                         detail=" | ".join(errs)[:900] or None)
 
 
+_ANSWER_FIX = [
+    ("ينوّص", "ينص"), ("ينوص", "ينص"), ("ينوّص", "ينص"),
+    ("تجتمع الشمس", "تكون الشمس"), ("تجتمع الشمس في", "تكون الشمس في"),
+    ("إحدى بؤرتي", "إحدى البؤرتين"), ("احدى بؤرتي", "إحدى البؤرتين"),
+    ("في إحدى بؤرتين", "في إحدى البؤرتين"), ("إهليجية", "إهليليجية"),
+]
+
+
+def fix_answer_spelling(text):
+    """تصحيح محلي لأشهر تشوهات الموديل الإملائية + حذف تشكيل مخترع، دون مس نص صحيح."""
+    if not text:
+        return text
+    out = _DIAC.sub("", text)
+    for wrong, right in _ANSWER_FIX:
+        out = out.replace(wrong, right)
+    return out
+
+
 def parse_reply(raw, page_indices):
     first = re.search(r"(?m)^\s*(PAGE|PRINTED_PAGE|BOXES|EXACT_TEXT)\s*:", raw)
-    answer = (raw[:first.start()] if first else raw).strip().replace("**", "").replace("__", "")
+    answer = fix_answer_spelling((raw[:first.start()] if first else raw).strip().replace("**", "").replace("__", ""))
     page_idx = page_indices[0]
     m = re.search(r"(?m)^\s*PAGE\s*:\s*(\d+)", raw)
     if m:
@@ -1097,7 +1195,7 @@ def parse_reply(raw, page_indices):
     highlight = ""
     m = re.search(r"(?m)^\s*EXACT_TEXT\s*:\s*(.+)$", raw)
     if m:
-        highlight = m.group(1).strip(" \"'«»")
+        highlight = fix_answer_spelling(m.group(1).strip(" \"'«»"))
     return answer, page_idx, printed, boxes, highlight
 
 
@@ -1163,6 +1261,9 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "7) اكتب نصاً عادياً بدون Markdown وبالعربية الفصحى المبسطة، وباختصار صارم: جواب مباشر صحيح في جملة أو جملتين أولاً، ثم شرح قصير عند الحاجة فقط، بلا حشو ولا تكرار ولا مقدمات؛ لا تتجاوز خمس جمل في التعريفات والقوانين.\n"
         "8) قبل الإرسال تحقق صامتاً من ثلاثة أشياء وأصلح أي خلل: (أ) جوابك عن المصطلح الذي سأل عنه الطالب نفسه لا عن مصطلح قريب منه، ولا تخلط بين مصطلحين في جواب واحد؛ "
         "(ب) EXACT_TEXT جملة واحدة فقط من الكتاب تحتوي الإجابة نفسها، لا فقرة ولا جملة مجاورة؛ (ج) رقم الصفحة هو صفحة تلك الجملة نفسها. إذا لم تستطع التحقق فلا تخمّن: قل صراحة ما لم تجده.\n"
+        "9) راجع إجابتك وEXACT_TEXT إملائياً كلمة كلمة قبل الإرسال: لا تشكيل مخترع ولا حروف زائدة ولا كلمات مشوهة؛ "
+        "اكتب أسماء القوانين والمصطلحات كما في الكتاب تماماً (مثال صحيح: ينص القانون الأول لكبلر على أن الكواكب تتحرك في مدارات إهليليجية، "
+        "وتكون الشمس في إحدى البؤرتين — لا تكتب ينوّص ولا تجتمع الشمس ولا بؤرتي). EXACT_TEXT منسوخ حرفياً دون أي تغيير.\n"
         "بعد الإجابة أضف الأسطر التالية بالضبط، كل واحد في سطر مستقل:\n")
 
 
@@ -1472,9 +1573,8 @@ def answer_question(path, key, query, history=""):
     followup = bool(hist) and (len(norm(query).split()) <= 4 or is_followup_ref(query))
     search_query = (hist[-300:] + " " + query) if followup else query
     search_query = correct_query(search_query)   # تصحيح إملائي محلي قبل البحث والويب
-    fut = _WEB_POOL.submit(web_reference, search_query) if (WEB_SEARCH and not small) else None
     if not small:
-        ensure_ocr(path, key, idx, wait=25)
+        ensure_ocr(path, key, idx, wait=0)   # OCR بالخلفية فقط: لا انتظار تجهيز عند كل سؤال
     pct = 100 if small else idx.pct()
     note = None if pct >= 100 else f"جاري تجهيز الكتاب (تمت قراءة {pct}% من صفحاته). أعد السؤال بعد قليل لنتيجة أدق."
     ref, terms = "", []
@@ -1483,9 +1583,12 @@ def answer_question(path, key, query, history=""):
     if topic:
         local_terms = (local_terms + " " + topic).strip()   # تضييق الصفحات على المادة/الدرس المكتشف محلياً
     # بحث محلي أولاً: إذا وُجدت صفحة قوية محلياً لا ننتظر بحث الويب إطلاقاً (أسرع طريق موثوق)
-    _pre_cands, _pre_best = ([], 0.0) if small else rank_pages(idx.norm, search_query + " " + local_terms, top_n=CAND_PAGES)
+    comp = idx.compact()
+    _pre_cands, _pre_best = ([], 0.0) if small else rank_pages(idx.norm, search_query + " " + local_terms, top_n=CAND_PAGES, comp=comp)
     strong_local = bool(_pre_cands) and _pre_best >= 3.0
-    if fut is not None and not strong_local:
+    # بحث الويب لا يبدأ أصلاً إذا وُجدت صفحة محلية قوية (لا انتظار ولا استهلاك)
+    fut = _WEB_POOL.submit(web_reference, search_query) if (WEB_SEARCH and not small and not strong_local) else None
+    if fut is not None:
         try:
             ref, terms = fut.result(timeout=WEB_TIMEOUT)
         except Exception:
@@ -1494,15 +1597,15 @@ def answer_question(path, key, query, history=""):
     if small:
         cands = list(range(n_pages))
     else:
-        cands, best = rank_pages(idx.norm, search_query, top_n=CAND_PAGES)
+        cands, best = rank_pages(idx.norm, search_query, top_n=CAND_PAGES, comp=comp)
         ranked = [cands] if cands else []
         if local_terms:
-            lc, lb = rank_pages(idx.norm, local_terms, top_n=CAND_PAGES)
+            lc, lb = rank_pages(idx.norm, local_terms, top_n=CAND_PAGES, comp=comp)
             if lc:
                 ranked.append(lc)
             best = max(best, lb)
         if terms:
-            tc, tb = rank_pages(idx.norm, " ".join(terms), top_n=CAND_PAGES)
+            tc, tb = rank_pages(idx.norm, " ".join(terms), top_n=CAND_PAGES, comp=comp)
             if tc:
                 ranked.append(tc)
             best = max(best, tb)
@@ -1513,7 +1616,7 @@ def answer_question(path, key, query, history=""):
         if not cands:
             extra = expand_query(query)
             if extra:
-                cands, best = rank_pages(idx.norm, query + " " + extra, top_n=CAND_PAGES)
+                cands, best = rank_pages(idx.norm, query + " " + extra, top_n=CAND_PAGES, comp=comp)
                 toks = query_tokens(query + " " + extra)
         if not cands or best <= 0:
             if ref:
@@ -1529,7 +1632,7 @@ def answer_question(path, key, query, history=""):
     doc = fitz.open(path)
     try:
         pages, dims, used, imgs = [], {}, [], 0
-        limit = 3500 if small else 2400
+        limit = 3500 if small else 1800
         for i in cands:
             raw_text = doc[i].get_text("text")
             as_text = (i not in idx.ocr_done) and len(raw_text.strip()) >= 120 and not text_is_broken(raw_text)
@@ -1546,7 +1649,7 @@ def answer_question(path, key, query, history=""):
         try:
             kind = classify_request(query)
             hard = kind in ("مسألة حسابية", "مقارنة", "جدول قوانين")
-            raw, provider = run_models(pages, make, max_tokens=900 if dims else 800, hard=hard)   # يكفي لجدول قوانين/تلخيص دون قطع
+            raw, provider = run_models(pages, make, max_tokens=750 if dims else 650, hard=hard)   # يكفي لجدول قوانين/تلخيص دون قطع
         except AIUnavailable:
             pi = 0 if small else cands[0]
             if doc[pi].get_text("text").strip():
@@ -1566,7 +1669,13 @@ def answer_question(path, key, query, history=""):
             if found and page_idx not in found:
                 page_idx = next(iter(found))   # الصفحة التي تحتوي الجملة فعلياً
                 printed = None                 # لا تدّعِ رقماً مطبوعاً لصفحة أخرى
-            rects = found.get(page_idx, [])   # لا مطابقة دقيقة = صفحة دون إطار، أبداً إطار مخمّن
+            rects = found.get(page_idx, [])
+            if not rects and page_idx is not None:
+                # احتياط أخير: أقرب سطر/سطرين لكلمات الاقتباس نفسه (الجملة بالصفحة فلا صفحة بلا إطار)
+                _ht = query_tokens(highlight)
+                _t, _rr = local_snippet(doc[page_idx], _ht, span=2)
+                if sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= 3:
+                    rects = _rr
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z
@@ -2473,9 +2582,9 @@ function render(){
 
 let timer=null,lastRun=null;
 function loading(){
-  const m=[t('l1'),t('l2'),t('l3'),t('l4')];let i=0;
+  const m=[t('l1'),t('l2'),t('l3')];let i=0;
   $('out').innerHTML=`<div class="loading"><p id="lm">${m[0]}</p><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk img"></div></div>`;
-  clearInterval(timer);timer=setInterval(()=>{i=Math.min(i+1,m.length-1);const e=$('lm');if(e)e.textContent=m[i===2&&Math.random()<.5?3:i]},3000);
+  clearInterval(timer);timer=setInterval(()=>{i=Math.min(i+1,m.length-1);const e=$('lm');if(e)e.textContent=m[i]},3000);
 }
 function showError(msg,retry,detail){
   $('out').innerHTML=`<div class="err"><p>${esc(msg)}</p>${detail?`<p dir="ltr" style="margin-top:8px;font-size:.75rem;opacity:.85;overflow-wrap:anywhere">${esc(detail)}</p>`:''}</div>`+(retry?`<button class="btn alt" onclick="lastRun()">${t('retry')}</button>`:'');

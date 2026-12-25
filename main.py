@@ -1737,6 +1737,14 @@ def fix_answer_spelling(text):
     if _pm and _pm.end() < len(out.rstrip()):
         _pline = _pm.group(0).strip()
         out = (out[:_pm.start()] + out[_pm.end():]).rstrip() + "\n" + _pline
+    out = re.sub(r"وحدة القياس:\s*(?:\n\s*)?صفحة رقم\s*(\d+)\s*قياس",
+                 r"وحدة القياس: لا توجد وحدة\nصفحة رقم \1", out)
+    out = re.sub(r"وحدة القياس:\s*\n(?=صفحة رقم)", "وحدة القياس: لا توجد وحدة\n", out)
+    _plines = list(re.finditer(r"(?m)^صفحة رقم\s*:?\s*\d+\.?\s*$", out))
+    if len(_plines) > 1:
+        for _m in reversed(_plines[:-1]):
+            out = out[:_m.start()] + out[_m.end():].lstrip("\n")
+    out = out.replace("يظل ثابتة", "تظل ثابتة").replace("نظرًا", "نظرًا").replace("نظرا ", "نظرًا ")
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out
 
@@ -2370,7 +2378,7 @@ def answer_question(path, key, query, history=""):
         if page_idx is not None and "تضاعف" in query:
             _plain2 = re.sub(r"\$\$.*?\$\$", "", answer, flags=re.S)
             _fm = re.search(r"\^\s*\{?(\d+)\}?\s*=.*?\^\s*\{?(\d+)\}?", answer, flags=re.S)
-            if _fm and not re.search(r"\d|جذر|√|ضعف|نصف|ربع|ثمان|مرات", _plain2):
+            if _fm and not re.search(r"sqrt|جذر|√", answer):
                 _a, _b = int(_fm.group(1)), int(_fm.group(2))
                 if _a and _b:
                     _factor = 2 ** (_b / _a)
@@ -2415,6 +2423,10 @@ def answer_question(path, key, query, history=""):
             _t2, _rr2 = local_snippet(doc[page_idx], _ht2, span=2)
             if _rr2 and _t2:
                 rects, highlight = _rr2, fix_answer_spelling(_t2)
+        if not rects and page_idx is not None:
+            _t3, _rr3 = local_snippet(doc[page_idx], [t for t in query_tokens(search_query) if t not in _COMMON], span=2)
+            if _rr3:
+                rects, highlight = _rr3, fix_answer_spelling(_t3)
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z

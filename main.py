@@ -774,26 +774,96 @@ def words_to_text(words, limit=3000):
     return "\n".join(lines)[:limit]
 
 
+def _line_rects(page):
+    """مستطيل كل سطر نصي كامل في الصفحة: {(block,line): Rect} من طبقة نص PDF."""
+    out = {}
+    for w in page_words(page):
+        r = fitz.Rect(w[:4])
+        k = (w[5], w[6])
+        out[k] = (out[k] | r) if k in out else r
+    return out
+
+
+def _expand_to_lines(page, rects):
+    """يوسّع أي مستطيل صغير (حول كلمة واحدة مثلاً) ليشمل سطر النص الكامل القريب منه.
+    إذا لا طبقة نص، يوسّع العرض لعرض سطر معقول. لا تعبئة ولا خطوط مخططة."""
+    page_rect = page.rect
+    lines = list(_line_rects(page).values())
+    out = []
+    for r in rects or []:
+        r = fitz.Rect(r) & page_rect
+        if r.is_empty or r.width < 2 or r.height < 2:
+            continue
+        if r.height > page_rect.height * 0.14:      # صندوق ضخم غير معقول لسطر إجابة
+            continue
+        # أقرب سطر نصي يتداخل عمودياً مع المستطيل أو قريب منه
+        best, best_gap = None, None
+        for lr in lines:
+            if lr.height > page_rect.height * 0.14:
+                continue
+            gap = 0.0 if not (lr.y1 < r.y0 or lr.y0 > r.y1) else min(abs(lr.y0 - r.y1), abs(r.y0 - lr.y1))
+            if best_gap is None or gap < best_gap:
+                best, best_gap = lr, gap
+        if best is not None and best_gap <= max(10.0, r.height):
+            out.append(fitz.Rect(best.x0, min(best.y0, r.y0), best.x1, max(best.y1, r.y1)))
+        else:
+            # لا سطر نص قريب يمكن التحقق منه: لا نرسم إطاراً مخمّناً مضللاً؛ الصفحة دون إطار خير من إطار غلط
+            continue
+    return out[:6]
+
+
 def locate_rects(page, exact_text):
+    """يحدّد جملة الإجابة فعلياً في طبقة نص PDF ويرجع إطاراً لكل سطر كامل منها،
+    من أول كلمة لآخر كلمة في السطر، لا حول كلمة واحدة. الأصفر بالكتاب لا يُمسّ."""
     words = page_words(page)
     nw = [norm(w[4]).replace(" ", "") for w in words]
     nt = [x for x in norm(exact_text).split() if x]
     m = len(nt)
     if not m or not nw:
         return []
+
+    def hit(a, b):
+        return a == b or (len(a) >= 3 and len(b) >= 3 and (a in b or b in a))
+
     best_i, best_hits = -1, 0
     for i in range(max(1, len(nw) - m + 1)):
-        hits = sum(1 for j in range(m) if i + j < len(nw) and nw[i + j] == nt[j])
+        hits = sum(1 for j in range(m) if i + j < len(nw) and hit(nw[i + j], nt[j]))
         if hits > best_hits:
             best_hits, best_i = hits, i
-    if best_i < 0 or best_hits < max(2, int(m * 0.6)):
-        return []
-    lines = {}
-    for w in words[best_i:best_i + m]:
-        r = fitz.Rect(w[:4])
-        k = (w[5], w[6])
-        lines[k] = (lines[k] | r) if k in lines else r
-    return list(lines.values())
+    if best_i < 0 or best_hits < max(2, int(m * 0.7 + 0.5)):
+        # ترتيب كلمات العربية في PDF قد يختلف عن ترتيب الجملة: جرّب تغطية الأسطر دون ترتيب،
+        # وبنفس شرط التحقق الصارم (أغلب كلمات الجملة في أسطر متتالية) وإلا لا إطار مضلل
+        groups = _line_groups(page)
+        line_toks = [[norm(w[4]).replace(" ", "") for w in grp] for grp in groups]
+        best_cov, best_span = 0, None
+        for a in range(len(groups)):
+            seen = []
+            for b in range(a, min(len(groups), a + 3)):
+                seen += line_toks[b]
+                cov = sum(1 for t in nt if any(hit(x, t) for x in seen))
+                if cov > best_cov:
+                    best_cov, best_span = cov, (a, b)
+        if best_span is None or best_cov < max(2, int(m * 0.7 + 0.5)):
+            return []
+        line_rects = _line_rects(page)
+        rects = []
+        for grp in groups[best_span[0]:best_span[1] + 1]:
+            k = (grp[0][5], grp[0][6])
+            if k in line_rects:
+                rects.append(line_rects[k])
+        rects.sort(key=lambda r: (r.y0, r.x0))
+        return rects[:6]
+    line_rects = _line_rects(page)
+    keys = []
+    for j in range(m):
+        i = best_i + j
+        if i < len(words) and hit(nw[i], nt[j]):
+            k = (words[i][5], words[i][6])
+            if k not in keys:
+                keys.append(k)
+    rects = [line_rects[k] for k in keys if k in line_rects]
+    rects.sort(key=lambda r: (r.y0, r.x0))
+    return rects[:6]
 
 
 # ═════════════════════════ الذكاء الاصطناعي ═════════════════════════
@@ -972,7 +1042,7 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "ثم صنّف طلبه داخلياً إلى نوع واحد: تعريف، قانون، مسألة حسابية، مقارنة، جدول قوانين، سؤال اختبار، تلخيص، أو شرح مثال، "
         "وأجب بالشكل المناسب لنوعه كما في القواعد التالية. افهمها وهي طايرة كما في الأمثلة التالية "
         "(الأمثلة لطريقة الفهم فقط، لا تنقل أي معلومة منها؛ مصدر المعلومة هو الكتاب المرفق وحده):\n"
-        "«ايش هو حفظ الكتله» = تعريف: ابحث بمصطلح الكتاب (النظام المغلق لا يكتسب كتلة ولا يفقدها) وأجب بتعريفه وصفحة الكتاب.\n"
+        "«ايش هو قانون حفظ الكتله» = مصطلح غير موجود بهذا الاسم في الكتاب: ابدأ صراحة بأن (قانون حفظ الكتلة) غير موجود بهذا الاسم/بنص صريح في الكتاب، ثم اشرح المعنى المقصود نفسه (مجموع الكتل قبل التفاعل أو التصادم يساوي مجموعه بعده؛ الكتلة لا تُفقد ولا تُكتسب) مستنداً لأقرب نص بالكتاب (النظام المغلق لا يكتسب كتلة ولا يفقدها، صفحة 75) دون ادعاء أن الكتاب يسميه قانون حفظ الكتلة، ولا تكتفِ بتعريف النظام المغلق وحده.\n"
         "«عطني قانون الزخن» = قانون الزخم: الاسم والقانون بالرموز كما في الكتاب ووحدة القياس ورقم الصفحة.\n"
         "«سياره كتلتها 1000 وسرعتها 20 كم زخمها» = مسألة: معطيات وقانون وخطوات وناتج بوحدته.\n"
         "«وش الفرق بين الدفع والزخم» = مقارنة في جدول نصي من الكتاب فقط.\n"
@@ -1003,10 +1073,14 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "5) إذا كان طلب الطالب غامضاً جداً بحيث لا يمكن فهم مقصوده ولا تصنيفه (كلمة واحدة مبهمة أو طلب ناقص لا يحدد موضوعاً)، "
         "فلا تخمّن ولا تخترع صفحة؛ اسأله سؤال توضيح واحداً قصيراً فقط يعرض عليه خيارين واضحين إن أمكن، "
         "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً. أما إذا أمكن فهم المقصود ولو بصياغة عامية فأجب مباشرة دون سؤال توضيح.\n"
-        "6) إذا لم تجد الإجابة بنص صريح في الصفحات المرفقة فابدأ أول سطر بعبارة صريحة: "
+        "6) إذا سأل الطالب عن مصطلح أو قانون أو اسم غير موجود بنص صريح بهذا الاسم في الصفحات المرفقة، لكن معناه أو أقرب نص له موجود فيها: "
+        "ابدأ أول سطر صراحة بأن هذا الاسم غير موجود بنص صريح في الكتاب (اذكر الاسم كما سأل عنه الطالب)، ثم اشرح المعنى المقصود نفسه بوضوح "
+        "مستنداً إلى أقرب نص في الكتاب مع رقم صفحته المطبوع، دون ادعاء أن الكتاب يسميه بهذا الاسم، ودون الاكتفاء بتعريف مصطلح آخر قريب؛ "
+        "فالطالب يريد معنى ما سأل عنه لا تعريف غيره. وفي هذه الحالة اجعل PAGE وPRINTED_PAGE لصفحة أقرب نص، وEXACT_TEXT جملته الحرفية. "
+        "أما إذا لم تجد لا الاسم ولا معناه ولا أقرب نص له في الصفحات المرفقة فابدأ أول سطر بعبارة صريحة: "
         "(هذه المعلومة غير موجودة بنص صريح في صفحات الكتاب المرفقة)، ثم أجب باختصار من معرفتك العامة مع عبارة (من خارج الكتاب)، "
         "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً، ولا تذكر أي رقم صفحة.\n"
-        "7) اكتب نصاً عادياً بدون Markdown وبالعربية الفصحى المبسطة.\n"
+        "7) اكتب نصاً عادياً بدون Markdown وبالعربية الفصحى المبسطة، وباختصار صارم: جواب مباشر صحيح في جملة أو جملتين أولاً، ثم شرح قصير عند الحاجة فقط، بلا حشو ولا تكرار ولا مقدمات؛ لا تتجاوز خمس جمل في التعريفات والقوانين.\n"
         "بعد الإجابة أضف الأسطر التالية بالضبط، كل واحد في سطر مستقل:\n")
 
 
@@ -1429,8 +1503,7 @@ def answer_question(path, key, query, history=""):
             # مطابقة الصفحة المعروضة مع النص المقتبس فعلياً: لا تعرض 74 إذا كانت الجملة في 75
             found = {}
             for pi in used:
-                if pi in dims:
-                    continue
+                # طبقة نص PDF أولاً حتى لو أُرسلت الصفحة صورةً للموديل: التحديد من النص الفعلي لا من BOXES وحدها
                 rr = locate_rects(doc[pi], highlight)
                 if rr:
                     found[pi] = rr
@@ -1438,16 +1511,19 @@ def answer_question(path, key, query, history=""):
                 page_idx = next(iter(found))   # الصفحة التي تحتوي الجملة فعلياً
                 printed = None                 # لا تدّعِ رقماً مطبوعاً لصفحة أخرى
             rects = found.get(page_idx, [])
-            if not rects and page_idx not in dims:
+            if not rects:
                 try:
-                    rects = list(doc[page_idx].search_for(highlight))[:6]
+                    rects = _expand_to_lines(doc[page_idx], list(doc[page_idx].search_for(highlight))[:6])
                 except Exception:
                     rects = []
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z
+            raw_rects = []
             for b in to_pixel_boxes(boxes, provider, w, h):
-                rects.append(fitz.Rect(min(b[0], b[2]) * k, min(b[1], b[3]) * k, max(b[0], b[2]) * k, max(b[1], b[3]) * k))
+                raw_rects.append(fitz.Rect(min(b[0], b[2]) * k, min(b[1], b[3]) * k, max(b[0], b[2]) * k, max(b[1], b[3]) * k))
+            # تحقق من BOXES: الصندوق الصغير حول كلمة يُوسَّع لسطر النص الكامل، والضخم يُرفض
+            rects = _expand_to_lines(doc[page_idx], raw_rects)
         if page_idx is None:   # سؤال توضيح أو معلومة غير موجودة بالكتاب: إجابة نصية دون صفحة
             return {"page_number": None, "pdf_page": None,
                     "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": "",

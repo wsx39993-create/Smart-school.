@@ -59,11 +59,11 @@ MAX_UPLOAD = 500 * 1024 * 1024   # 500 ميجابايت
 ANALYSIS_DPI = 100
 OCR_DPI = 110
 DISPLAY_DPI = 110
-HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "6"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)؛ 2.5ث توازن بين السرعة وعدم مضاعفة التكلفة
+HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "3.5"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)؛ 2.5ث توازن بين السرعة وعدم مضاعفة التكلفة
 WEB_SEARCH = os.environ.get("WEB_SEARCH", "1") == "1"   # بحث قوقل/الإنترنت للتحقق قبل الإجابة (اضبطه 0 لإيقافه)
 WEB_TIMEOUT = float(os.environ.get("WEB_TIMEOUT", "2.5"))   # أقصى انتظار لبحث الويب؛ لا ننتظره أصلاً إذا وُجدت صفحة قوية محلياً (انظر answer_question)
 CAND_PAGES = 4                   # أقوى 4 صفحات مرشحة فقط: مدخلات أقل = رد أسرع وأرخص، والترتيب المحلي+المرادفات يجعلها كافية عادة
-MAX_IMG_PAGES = 2                # أقصى صفحات تُرسل كصور في الكتب الكبيرة
+MAX_IMG_PAGES = 1                # أقصى صفحات تُرسل كصور في الكتب الكبيرة
 SMALL_DOC = 8                    # ملف بهذا الحجم أو أقل: يقرأ الموديل كل صفحاته مباشرة
 TEXT_PAGES = 3                   # عدد الصفحات المرسلة للموديل في الكتب النصية
 IEN_URL = "https://ien.edu.sa"
@@ -985,6 +985,13 @@ def _proximity(page_norm, toks):
     return min(bonus, 5.0)
 
 
+_ASSESS_MARKERS = ("تقويمالفصل", "اتقانالمفاهيم", "تطبيقالمفاهيم", "خريطةالمفاهيم",
+                   "اسئلةالتقويم", "تدريبات", "تمارين", "مراجعةالفصل", "اختبارالفصل", "تقويم")
+def _is_assessment_norm(page_norm):
+    c = (page_norm or "").replace(" ", "")
+    head = c[:900]
+    return any(m in head for m in _ASSESS_MARKERS) or c.count("؟") >= 6
+
 def rank_pages(norm_pages, query, top_n=5, comp=None):
     toks = query_tokens(query)
     if not toks:
@@ -1010,6 +1017,15 @@ def rank_pages(norm_pages, query, top_n=5, comp=None):
             if a + b in p or b + a in p:
                 sc += 1.5
         sc /= (1 + len(p) / 6000.0) ** 0.3
+        _qn = norm(query)
+        _wants_ex = any(k in _qn for k in ("تقويم", "تدريب", "تمرين", "حل السؤال", "سؤال رقم", "اتقان", "اختبرني"))
+        if _is_assessment_norm(norm_pages[i]) and not _wants_ex:
+            sc *= 0.25   # صفحة أسئلة/تقويم لا تغلب صفحة الشرح عند سؤال تعريف/قانون
+        if any(k in _qn for k in ("قانون", "تعريف", "ينص", "ما هو", "ماهو")):
+            if "ينص" in p or "تعريف" in p:
+                sc *= 1.7
+            if "ينص" in p and "قانون" in p:
+                sc *= 1.4
         scored.append((sc, i))
     scored.sort(reverse=True)
     rer = sorted(((sc + _proximity(norm_pages[i], toks), i) for sc, i in scored[:12]), reverse=True)
@@ -1609,7 +1625,7 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
         for i in range(2):
             try:
                 raw = (call_claude(pages, instructions, max_tokens, model) if provider == "claude"
-                       else call_gemini(model, pages, instructions, max_tokens, "medium" if hard else "low"))
+                       else call_gemini(model, pages, instructions, max_tokens, "low"))
                 return (raw, provider) if raw else None
             except Exception as e:
                 print(f"[AI] {provider}/{model} attempt {i + 1}: {type(e).__name__}: {str(e)[:200]}")
@@ -1629,7 +1645,7 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
                 pending.add(ex.submit(one, *attempts[nxt]))
                 nxt += 1
             can_hedge = nxt < len(attempts) and nxt < 2   # hedge واحد فقط
-            done, _ = wait(pending, timeout=(max(hedge, 8.0) if hard else hedge) if can_hedge else None, return_when=FIRST_COMPLETED)
+            done, _ = wait(pending, timeout=hedge if can_hedge else None, return_when=FIRST_COMPLETED)
             if not done:                       # تأخر الأول: أطلق الثاني بالتوازي مرة واحدة
                 pending.add(ex.submit(one, *attempts[nxt]))
                 nxt += 1
@@ -1812,7 +1828,8 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "«والمثال؟» أو «كمل» أو «ذي ليش؟» = تابع لآخر سؤال وجواب في السياق: اشرح مثال ذلك الدرس أو سببه من الكتاب.\n"
         "«ليش؟» بلا سياق سابق وبلا موضوع = لا تخمّن؛ اسأل توضيحاً واحداً قصيراً بخيارين واضحين.\n"
         "1) اقرأ كل الصفحات المرفقة أولاً، واختر الصفحة التي فيها الإجابة الفعلية (تعريف أو نص قانون أو شرح أو حل). "
-        "تجاهل صفحات الأهداف والمفردات والفهارس إذا وُجد شرح أوضح في صفحة أخرى.\n"
+        "تجاهل صفحات الأهداف والمفردات والفهارس وصفحات التقويم والتدريبات والأسئلة إذا وُجد شرح أو تعريف أو نص قانون في صفحة أخرى؛ "
+        "عند سؤال تعريف/قانون اختر صفحة الشرح نفسها لا صفحة تقويم تذكر الاسم في سؤال، وEXACT_TEXT من جملة الشرح لا من سؤال تقويم.\n"
         "2) أجب من الكتاب المرفق فقط: لا تخترع معلومة ولا تعريفاً ولا قانوناً ولا رقم صفحة، "
         "ولا تنسب إلى الكتاب أي كلام غير موجود بنص صريح في الصفحات المرفقة. "
         "إذا وُجدت الإجابة في الكتاب فاذكر رقم الصفحة المطبوع على الصفحة نفسها داخل إجابتك بصيغة (صفحة كذا)، "
@@ -2277,14 +2294,14 @@ def answer_question(path, key, query, history=""):
     try:
         def attempt(cand_list, extra_note=""):
             pages, dims, used, imgs = [], {}, [], 0
-            limit = 3500 if small else 1800
+            limit = 3500 if small else 1400
             for i in cand_list:
                 raw_text = doc[i].get_text("text")
                 as_text = (i not in idx.ocr_done) and len(raw_text.strip()) >= 120 and not text_is_broken(raw_text)
                 if as_text:
                     pages.append({"label": f"[صفحة رقم {i + 1}]", "text": llm_page_text(doc[i], toks, limit)})
                     used.append(i)
-                elif imgs < (SMALL_DOC if small else MAX_IMG_PAGES + 1):
+                elif imgs < (SMALL_DOC if small else MAX_IMG_PAGES):
                     jpg, pw, ph, z = render_jpeg(doc[i], ANALYSIS_DPI)
                     dims[i] = (pw, ph, z)
                     pages.append({"label": f"صفحة رقم {i + 1} (أبعاد الصورة: {pw}x{ph} بكسل):", "jpeg": jpg})
@@ -2293,7 +2310,8 @@ def answer_question(path, key, query, history=""):
             base_make = (lambda p: image_instructions(query, p, ref, hist)) if dims else (lambda p: text_instructions(query, ref, hist))
             make = (lambda p: base_make(p) + extra_note) if extra_note else base_make
             # أقوى موديل متاح فعلياً لكل سؤال (pro إن وُجد) مع تفكير متوسط
-            raw, provider = run_models(pages, make, max_tokens=750 if dims else 650, hard=True)
+            _hard = classify_request(query) in ("مقارنة", "مسألة", "جدول") or bool(re.search(r"(احسب|اوجد|جدول|قارن|الفرق)", norm(query)))
+            raw, provider = run_models(pages, make, max_tokens=600 if dims else 550, hard=_hard)
             return raw, provider, used, dims
 
         try:
@@ -2355,7 +2373,7 @@ def answer_question(path, key, query, history=""):
                 iss.append("EXACT_TEXT مبتور أو مشوه أو جزء من جملة مجاورة؛ انسخ جملة الإجابة كاملة وحدها من أولها لآخرها حرفياً من الكتاب")
             return iss
         _iss = _issues(answer, page_idx, highlight)
-        for _retry_round in range(2):
+        for _retry_round in range(1):
          if _iss:
              wide_q = search_query + " " + local_terms + " " + " ".join(terms)
              wc, _wb = rank_pages(idx.norm, wide_q, top_n=10, comp=comp)
@@ -2364,7 +2382,7 @@ def answer_question(path, key, query, history=""):
                  for nb in (base - 1, base + 1):
                      if 0 <= nb < n_pages and nb not in expanded:
                          expanded.append(nb)
-             expanded = expanded[:8] if not small else list(range(n_pages))
+             expanded = expanded[:5] if not small else list(range(n_pages))
              if expanded:
                  try:
                      raw2, provider2, used2, dims2 = attempt(expanded,
@@ -2392,6 +2410,18 @@ def answer_question(path, key, query, history=""):
                     _whole = int(round(_factor)) if abs(_factor - round(_factor)) < 1e-9 else None
                     _fs = str(_whole) if _whole else (r"2\sqrt{2}" if (_a, _b) == (2, 3) else f"{_factor:.3g}")
                     answer = answer.rstrip() + f"\nوبالحساب من القانون: عند تضاعف المقدار يزداد المقدار المقابل بمعامل $$" + _fs + "$$."
+        # حارس أخير: إجابة تعريف/قانون من صفحة تقويم = بدّل لصفحة شرح فيها جملة الإجابة
+        if page_idx is not None and not small and _is_assessment_norm(idx.norm[page_idx]):
+            _it0 = parse_intent(query + " " + search_query)
+            if (_it0["is_law"] or _it0["is_def"]) and not any(k in norm(query) for k in ("تقويم", "تدريب", "حل السؤال")):
+                _wc, _ = rank_pages(idx.norm, search_query + " " + local_terms, top_n=10, comp=comp)
+                _expl = [i for i in _wc if not _is_assessment_norm(idx.norm[i])]
+                if _expl:
+                    _dpi0, _der0, _drr0 = _derive_best_highlight(doc, _expl, search_query + " " + local_terms)
+                    if _drr0 and _der0:
+                        page_idx, highlight, printed = _dpi0, _der0, None
+                        if _dpi0 not in used:
+                            used = used + [_dpi0]
         rects = []
         _page_vocab = set()
         for _pi in used:

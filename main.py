@@ -936,12 +936,8 @@ def _word_seqs(page):
     """تسلسلات كلمات الصفحة بترتيب القراءة: أسطر من الأعلى، وداخل السطر العربي من اليمين.
     نرجع أيضاً ترتيب الاستخراج الأصلي احتياطاً، والمطابقة في الحالتين متجاورة صارمة."""
     words = page_words(page)
-    groups = {}
-    for w in words:
-        groups.setdefault((w[5], w[6]), []).append(w)
-    lines = sorted(groups.values(), key=lambda g: (min(w[1] for w in g), min(w[0] for w in g)))
     logical = []
-    for g in lines:
+    for g in _visual_lines(words):   # أسطر بصرية: لا تنكسر القراءة لو قسّم الاستخراج السطر
         arabic = sum(1 for w in g if _AR_LETTER.search(w[4] or ""))
         logical += sorted(g, key=lambda w: -w[0]) if arabic >= max(1, len(g) // 2) else sorted(g, key=lambda w: w[0])
     return [logical, words]
@@ -1147,7 +1143,7 @@ def locate_rects(page, exact_text, query=""):
                     if len(hit_a) < max(2, int(m * 0.55 + 0.999)):
                         continue
                     matched = [seq[x[0]] for x in path]
-                    lines = len({(w[5], w[6]) for w in matched})
+                    lines = len({round((w[1] + w[3]) / 2 / 8) for w in matched})  # أسطر بصرية لا مفاتيح استخراج
                     if lines > 3:
                         continue
                     span = path[-1][0] - path[0][0] + 1
@@ -1158,11 +1154,62 @@ def locate_rects(page, exact_text, query=""):
         return []
     matched = best[1]
     dwords = [nt[i] for i in distinctive]
-    keep_lines = {(w[5], w[6]) for w in matched
+    keep_lines = {round((w[1] + w[3]) / 2 / 8) for w in matched
                   if any(_sim_forms(dw, _word_forms(w[4])) for dw in dwords)}
     if keep_lines:
-        matched = [w for w in matched if (w[5], w[6]) in keep_lines]
+        matched = [w for w in matched if round((w[1] + w[3]) / 2 / 8) in keep_lines]
     return _rects_of_matched(page, matched)
+
+
+def _derive_highlight(page, query):
+    """جملة التحديد من الصفحة نفسها لا من ذاكرة الموديل: نافذة كلمات متجاورة بترتيب
+    القراءة (RTL) بأعلى تغطية لمصطلحات سؤال الطالب المميزة، مع مكافأة لعلامات
+    التعريف (يُسمى/يوصف/ينص/هو) وعقوبة للعناوين القصيرة. تُستخدم عندما يكون
+    EXACT_TEXT قصيراً أو مشوهاً (مثل «نظام مغلق وموزع») أو لا يطابق الصفحة."""
+    qt = [t for t in query_tokens(query) if len(t) >= 3 and t not in _COMMON]
+    if not qt:
+        return ""
+    seqs = _word_seqs(page)
+    seq = seqs[0] if seqs else []
+    words = [unicodedata.normalize("NFKC", w[4]) for w in seq]
+    # طبقات نص عربية كثيرة معكوسة الحروف (ماظن=نظام): قارن بالصورتين
+    nw = [{norm(w).replace(" ", ""), norm(w).replace(" ", "")[::-1]} for w in words]
+    raw_nw = [norm(w).replace(" ", "") for w in words]
+    reversed_page = sum(1 for f in raw_nw for t in qt if t in f[::-1] and t not in f) > \
+        sum(1 for f in raw_nw for t in qt if t in f)
+    markers = {norm(m) for m in ("يسمى", "ويسمى", "يوصف", "ينص", "وينص", "هو", "هي")}
+    best = None
+    for i in range(len(words)):
+        hits, seen = 0, set()
+        for j in range(i, min(len(words), i + 18)):
+            for t in qt:
+                if t not in seen and any(len(f) >= 3 and (t in f or f in t) for f in nw[j]):
+                    seen.add(t); hits += 1
+            if j - i + 1 < 5:
+                continue
+            seg = words[i:j + 1]
+            score = hits * 10 + 0.55 * min(len(seg), 14) - 0.8 * max(0, len(seg) - 14)
+            if any(norm(w)[::-1] in markers or norm(w) in markers for w in seg):
+                score += 9
+            if len(seg) < 7:
+                score -= 6          # عنوان قصير لا جملة تعريف
+            if best is None or score > best[0]:
+                best = (score, " ".join(seg), hits, i, j)
+    if not best or best[2] < max(1, len(set(qt)) - 1):
+        return ""
+    out = " ".join(w[::-1] for w in best[1].split()) if reversed_page else best[1]
+    ws = out.split()
+    strong = {norm(m) for m in ("يسمى", "ويسمى", "يوصف", "ينص", "وينص")}
+    for i, w in enumerate(ws):
+        if norm(w) in strong and len(ws) - i >= 4:
+            ws = ws[i:]
+            break
+    if len(ws) < 11:   # أكمل الجملة من كلمات الصفحة التالية حتى لا تُقصّ عند اسم المصطلح
+        extra = words[best[4] + 1:best[4] + 1 + (11 - len(ws))]
+        if reversed_page:
+            extra = [unicodedata.normalize("NFKC", w)[::-1] for w in extra]
+        ws = ws + extra
+    return " ".join(ws)
 
 
 def _sequence_filter(matched, nt_all, nt):
@@ -1380,7 +1427,9 @@ _ANSWER_FIX = [
     ("في إحدى بؤرتين", "في إحدى البؤرتين"), ("إهليجية", "إهليليجية"),
     ("مجموع زخواص", "مجموع زخم"), ("زخواص الأجسام", "زخم الأجسام"), ("زخواص", "زخم"),
     ("ماهو", "ما هو"), ("ماهي", "ما هي"), ("القيصفحة", "القياس"),
-    ("ثابتا قبل", "ثابتًا قبل"), ("يبقى ثابتا", "يبقى ثابتًا"),
+    ("ثابتا قبل", "ثابتًا قبل"), ("يبقى ثابتا", "يبقى ثابتًا"), ("ثابتا ما لم", "ثابتًا ما لم"),
+    ("لكوكبن", "لكوكبين"), ("كوكبن", "كوكبين"), ("وثباث", "وثابت"), ("ثباث", "ثابت"),
+    ("لا تكتسب كتلته", "لا يكتسب كتلة"), ("موزع", "معزول"),
     ("الجذب الكونيي", "الجذب الكوني"), ("الزخن", "الزخم"), ("الكتله", "الكتلة"),
     ("الخارجية تهمل", "الخارجية تُهمَل"), ("تهمل لعدم", "تُهمَل لعدم"), ("تهمل", "تُهمَل"),
 ]
@@ -1590,7 +1639,7 @@ def render_page(doc, page_num, rects):
 NO_MATCH = "لم أجد في الكتاب كلمات قريبة من سؤالك. جرّب صياغة أخرى بكلمات تظهر في الدرس نفسه."
 
 
-_AR_LETTER = re.compile(r"[\u0621-\u064A]")
+_AR_LETTER = re.compile(r"[\u0621-\u064A\uFB50-\uFDFF\uFE70-\uFEFF]")  # يشمل حروف العرض بطبقات نص الكتب
 
 
 def text_is_broken(text):
@@ -1972,6 +2021,13 @@ def answer_question(path, key, query, history=""):
                 _t, _rr = local_snippet(doc[page_idx], _ht, span=2)
                 if len(_ht) >= 3 and sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= max(3, int(len(_ht) * 0.6 + 0.999)):
                     rects = _rr
+        # اقتباس الموديل قصير/مشوه أو بلا تحديد: اشتق جملة التحديد من الصفحة نفسها
+        if page_idx is not None and (not rects or len((highlight or "").split()) < 5):
+            derived = _derive_highlight(doc[page_idx], search_query)
+            if derived and derived != locate_text:
+                rr = locate_rects(doc[page_idx], derived, search_query)
+                if rr:
+                    rects, highlight, locate_text = rr, derived, derived
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z
@@ -1986,9 +2042,11 @@ def answer_question(path, key, query, history=""):
         # رقم الصفحة من الصفحة المعروضة نفسها يغلب تخمين الموديل، وتصحيح ذكره داخل الإجابة
         real_printed = printed_page_of(doc[page_idx])
         if real_printed:
-            if printed and printed != real_printed:
-                answer = re.sub(r"(صفحة رقم\s*)" + str(printed) + r"\b", r"\g<1>" + str(real_printed), answer)
-                answer = re.sub(r"\(صفحة\s*" + str(printed) + r"\)", f"(صفحة {real_printed})", answer)
+            # أي ذكر لرقم صفحة داخل الإجابة = الرقم المطبوع وحده، بلا أرقام PDF داخلية مكررة
+            answer = re.sub(r"صفحة مطبوعة\s*:\s*\d+", f"صفحة رقم {real_printed}", answer)
+            answer = re.sub(r"(صفحة رقم\s*:?\s*)\d+", r"\g<1>" + str(real_printed), answer)
+            answer = re.sub(r"\(صفحة\s*\d+\)", f"(صفحة {real_printed})", answer)
+            answer = re.sub(r"(صفحة رقم\s*:?\s*" + str(real_printed) + r")\s*\|\s*صفحة رقم\s*:?\s*" + str(real_printed), r"\1", answer)
             printed = real_printed
         return {"page_number": printed if printed else page_idx + 1, "pdf_page": page_idx + 1,
                 "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": highlight,

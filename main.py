@@ -1192,15 +1192,59 @@ def _trim_exact(exact_text, query=""):
             words = words[i:]
             break
     chosen = " ".join(words)
-    if len(words) > 16:
+    if len(words) > 24:
         markers = {"ويسمى", "يسمى", "ويُسمى", "يوصف", "ينص", "وينص"}
         for i in range(2, len(words) - 4):
             if norm(words[i]) in {norm(m) for m in markers}:
                 words = words[i:]
                 break
-        words = words[:18]
+        words = words[:24]
         chosen = " ".join(words)
     return chosen
+
+
+def _extend_to_sentence_end(page, matched):
+    """إكمال الإطار لنهاية جملة الإجابة نفسها (أي مادة): EXACT_TEXT قد يُقصّ عند
+    حد كلمات أو نقطة زائفة بطبقة النص، فيضيف الكلمات التالية بترتيب القراءة حتى
+    علامة نهاية الجملة، بحد 24 كلمة ودون عبور فجوة عمودية كبيرة أو رقم صفحة."""
+    if not matched:
+        return matched
+    seq = _word_seqs(page)[0]
+    pos = {}
+    for i, w in enumerate(seq):
+        pos.setdefault(w, []).append(i)
+    idxs = []
+    used = {}
+    for w in matched:
+        lst = pos.get(w) or []
+        k = used.get(w, 0)
+        if k < len(lst):
+            idxs.append(lst[k]); used[w] = k + 1
+    if not idxs:
+        return matched
+    last = max(idxs)
+    if re.search(r"[.؟?؛]\s*$", seq[last][4] or ""):
+        return matched
+    out = list(matched)
+    prev = seq[last]
+    for w in seq[last + 1:last + 25]:
+        t = unicodedata.normalize("NFKC", w[4] or "").strip()
+        if not t:
+            continue
+        if re.search(r"[.؟?؛]\s*$", t):
+            out.append(w); break
+        if t.isdigit() or not re.search(r"[\u0621-\u064A]", t):
+            if abs(((w[1] + w[3]) / 2) - ((prev[1] + prev[3]) / 2)) > 0.6 * max(1.0, prev[3] - prev[1]):
+                break   # سطر معادلة/رقم صفحة لا يُضم للإطار
+            out.append(w); prev = w; continue   # أرقام/رموز داخل الجملة لا تقطعها
+        gap = w[1] - prev[3]
+        if gap > 2.8 * max(1.0, prev[3] - prev[1]):
+            break
+        out.append(w)
+        prev = w
+        if re.search(r"[.؟?؛]\s*$", t):
+            break
+    return out
 
 
 def locate_rects(page, exact_text, query=""):
@@ -1281,7 +1325,8 @@ def locate_rects(page, exact_text, query=""):
                   if any(_sim_forms(dw, _word_forms(w[4])) for dw in dwords)}
     if keep_lines:
         matched = [w for w in matched if round((w[1] + w[3]) / 2 / 8) in keep_lines]
-    return _rects_of_matched(page, matched)
+    rects = _rects_of_matched(page, _extend_to_sentence_end(page, matched))
+    return rects or _rects_of_matched(page, matched)
 
 
 
@@ -1620,6 +1665,8 @@ _ANSWER_FIX = [
     ("مقدارا ثابتا", "مقدارًا ثابتًا"), ("مضروبا في", "مضروبًا في"),
     ("بين دوري كوكبين", "بين الزمنين الدوريين لأي كوكبين"),
     ("p_{\\text{initial}} = p_{\\text{final}}", "p_i = p_f"),
+    ("عىل", "على"), ("البالستيدات", "البلاستيدات"), ("بالستيدات", "بلاستيدات"),
+    ("بالزمي", "بلازمي"), ("عكسييا", "عكسيًا"), ("طردييا", "طرديًا"),
     ("p_{\\text{initial}}=p_{\\text{final}}", "p_i=p_f"),
 ]
 
@@ -1639,6 +1686,11 @@ def fix_answer_spelling(text):
     out = re.sub(r"(القانون بالرموز\s*:)\s*(\$\$)", r"\1\n\2", out)
     out = re.sub(r"(وحدة القياس\s*:)\s*\n\s*(لا توجد وحدة)", r"\1 \2", out)
     out = re.sub(r"(صفحة رقم\s*:)\s*\n\s*(\d+)", r"صفحة رقم \2", out)
+    # تشوه طبقة نص: «ال» منفصلة قبل فعل = «لا» (ال يتغير/وال يفقدها)
+    out = re.sub(r"(?<![\u0621-\u064A])وال (?=[يت])", "ولا ", out)
+    out = re.sub(r"(?<![\u0621-\u064A])ال (?=[يت])", "لا ", out)
+    out = out.replace("لألي", "لأي")
+    out = re.sub(r"(?<![\u0621-\u064A])ألي(?![\u0621-\u064A])", "لأي", out)
     out = re.sub(r"(?<![\u0621-\u064A])(ثابتا|مغلقا|معزولا|محفوظا|محتفظا|مقدارا|مضروبا|مساويا)(?![\u0621-\u064A])",
                  lambda m: m.group(1)[:-1] + "ًا", out)
     return out
@@ -1756,7 +1808,7 @@ def text_instructions(query, ref="", history=""):
             "المرفق نصوص صفحات من الكتاب، وكل صفحة بعنوان يبيّن رقمها.\n" + TAIL +
             "PAGE: رقم الصفحة كما في عنوانها (أو 0 إذا لم تجد الإجابة في الصفحات)\n"
             "PRINTED_PAGE: الرقم المطبوع على الصفحة إن ظهر في نصها، وإلا 0\n"
-            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 16 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً من النص كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
+            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 24 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً من النص كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
 
 
 def image_instructions(query, provider, ref="", history=""):
@@ -1770,7 +1822,7 @@ def image_instructions(query, provider, ref="", history=""):
             "المرفق صفحات من الكتاب (صور أو نصوص)، وكل صفحة بعنوان يبيّن رقمها.\n" + TAIL +
             "PAGE: رقم الصفحة المرفقة كما في عنوانها (أو 0)\n"
             "PRINTED_PAGE: الرقم المطبوع على الصفحة نفسها (غالباً أسفلها) أو 0\n" + boxes +
-            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 16 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
+            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 24 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
 
 
 def render_jpeg(page, dpi, max_side=1600, quality=75, max_bytes=3_500_000):
@@ -2290,11 +2342,20 @@ def answer_question(path, key, query, history=""):
             if _um and parse_intent(query)["wants_unit"]:
                 answer = answer.rstrip() + "\nوحدة القياس: " + _um.group(1).strip()
         _shown_page = printed if printed else page_idx + 1
-        if _shown_page and not re.search(r"صفحة رقم\s*:?\s*" + str(_shown_page) + r"\b", answer):
-            answer = answer.rstrip() + f"\nصفحة رقم {_shown_page}"
+        if _shown_page:
+            # أي ذكر صفحة داخل الإجابة = صفحة الشارة نفسها دائماً، بلا رقم PDF داخلي
+            # مكرر ولا قوس شارد، حتى لو لم يُرصد الرقم المطبوع من الصفحة نفسها
+            answer = re.sub(r"\(\s*\n?\s*صفحة رقم\s*:?\s*\d+\s*\)", f"\nصفحة رقم {_shown_page}", answer)
+            answer = re.sub(r"صفحة مطبوعة\s*:\s*\d+", f"صفحة رقم {_shown_page}", answer)
+            answer = re.sub(r"(صفحة رقم\s*:?\s*)\d+", r"\g<1>" + str(_shown_page), answer)
+            answer = re.sub(r"\(صفحة\s*\d+\)", f"(صفحة {_shown_page})", answer)
+            answer = re.sub(r"(صفحة رقم " + str(_shown_page) + r"\.?\s*\n\s*)+", f"صفحة رقم {_shown_page}\n", answer)
+            answer = answer.rstrip()
+            if not re.search(r"صفحة رقم\s*:?\s*" + str(_shown_page) + r"\b", answer):
+                answer = answer + f"\nصفحة رقم {_shown_page}"
         answer = fix_answer_spelling(answer)
         return {"page_number": printed if printed else page_idx + 1, "pdf_page": page_idx + 1,
-                "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": highlight,
+                "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": fix_answer_spelling(highlight),
                 "page_image": render_page(doc, page_idx, rects), "note": note, "verified": bool(ref),
                 "_cache": pct >= 100}
     finally:

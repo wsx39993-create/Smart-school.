@@ -62,7 +62,7 @@ DISPLAY_DPI = 110
 HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "6"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)؛ 2.5ث توازن بين السرعة وعدم مضاعفة التكلفة
 WEB_SEARCH = os.environ.get("WEB_SEARCH", "1") == "1"   # بحث قوقل/الإنترنت للتحقق قبل الإجابة (اضبطه 0 لإيقافه)
 WEB_TIMEOUT = float(os.environ.get("WEB_TIMEOUT", "2.5"))   # أقصى انتظار لبحث الويب؛ لا ننتظره أصلاً إذا وُجدت صفحة قوية محلياً (انظر answer_question)
-CAND_PAGES = 3                   # أقوى 4 صفحات مرشحة فقط: مدخلات أقل = رد أسرع وأرخص، والترتيب المحلي+المرادفات يجعلها كافية عادة
+CAND_PAGES = 4                   # أقوى 4 صفحات مرشحة فقط: مدخلات أقل = رد أسرع وأرخص، والترتيب المحلي+المرادفات يجعلها كافية عادة
 MAX_IMG_PAGES = 2                # أقصى صفحات تُرسل كصور في الكتب الكبيرة
 SMALL_DOC = 8                    # ملف بهذا الحجم أو أقل: يقرأ الموديل كل صفحاته مباشرة
 TEXT_PAGES = 3                   # عدد الصفحات المرسلة للموديل في الكتب النصية
@@ -377,6 +377,96 @@ _SYNONYMS = {
     "ضويي": "ضوئي ضوء",
     "فقاريه": "فقارية فقاريات",
     "لافقاريه": "لافقارية لافقاريات",
+    "ثابت": "ثابت قيمة مقدار يرمز",
+    "جذب": "جذب جاذبية تجاذب",
+    "كوني": "كوني عام نيوتن",
+    "كونيه": "كوني عام",
+    "جاذبيه": "جاذبية جذب تجاذب",
+    "نيوتن": "نيوتن قانون جذب",
+    "مدار": "مدار مدارات إهليليجي",
+    "كوكب": "كوكب كواكب",
+    "قمر": "قمر اصطناعي مدار",
+    "دوري": "دوري زمن دوري",
+    "بؤره": "بؤرة بؤرتين",
+    "اهليليجي": "إهليليجي إهليليجية مدار",
+    "مجال": "مجال شدة",
+    "كفاءه": "كفاءة فائدة ميكانيكية",
+    "فائده": "فائدة ميكانيكية كفاءة",
+    "ميكانيكيه": "ميكانيكية آلات فائدة",
+    "اله": "آلة آلات فائدة ميكانيكية",
+    "الات": "آلات آلة فائدة",
+    "ازاحه": "إزاحة مسافة",
+    "مسافه": "مسافة بعد إزاحة",
+    "بعد": "بعد مسافة نصف قطر",
+    "نصف": "نصف قطر مسافة",
+    "قطر": "قطر نصف قطر",
+    "كتله": "كتلة كتل نظام مغلق لا يكتسب لا يفقد",
+    "معزول": "معزول نظام مغلق محصلة قوى خارجية صفر",
+    "مغلق": "مغلق نظام لا يكتسب لا يفقد كتلة",
+    "محصله": "محصلة قوى خارجية صفر",
+    "خارجيه": "خارجية قوى محصلة",
+    "وسائد": "وسائد هوائية زمن تصادم قوة",
+    "هوائيه": "هوائية وسائد",
+    "منحنى": "منحنى قوة زمن مساحة دفع",
+    "مساحه": "مساحة منحنى دفع",
+    "حراره": "حرارة طاقة حرارية",
+    "كهرباء": "كهرباء تيار جهد مقاومة",
+    "تيار": "تيار كهربائي أمبير",
+    "جهد": "جهد كهربائي فولت",
+    "مقاومه": "مقاومة أوم تيار جهد",
+    "موجات": "موجات موجة تردد طول موجي",
+    "تردد": "تردد هرتز زمن دوري",
+    "ضوء": "ضوء انعكاس انكسار عدسة مرآة",
+    "عدسه": "عدسة بؤرة صورة",
+    "مراه": "مرآة انعكاس صورة",
+    "ذره": "ذرة نواة إلكترون بروتون نيوترون",
+    "الكترون": "إلكترون شحنة ذرة",
+    "عنصر": "عنصر عناصر جدول دوري",
+    "مركب": "مركب كيميائي عناصر",
+    "تفاعل": "تفاعل كيميائي نواتج متفاعلات",
+    "حمض": "حمض قاعدة هيدروجين",
+    "قاعده": "قاعدة حمض",
+    "نواه": "نواة خلية ذرة",
+    "غشاء": "غشاء خلوي خلية نفاذية",
+    "ميتوكندريا": "ميتوكندريا طاقة خلية تنفس خلوي",
+    "بلاستيدات": "بلاستيدات خضراء تمثيل ضوئي",
+    "تنفس": "تنفس خلوي طاقة أكسجين",
+    "وراثه": "وراثة جينات صفات كروموسوم",
+    "جين": "جين جينات وراثة صفة",
+    "كروموسوم": "كروموسوم جينات وراثة",
+    "ثدييات": "ثدييات شعر غدد لبنية",
+    "زواحف": "زواحف حراشف بيض",
+    "برمائيات": "برمائيات ضفدع جلد رطب",
+    "اسماك": "أسماك خياشيم زعانف",
+    "حشرات": "حشرات أرجل مفصلية",
+    "رخويات": "رخويات صدفة قدم عضلية",
+    "شوكيات": "شوكيات جلد أقدام أنبوبية",
+    "حبليات": "حبليات حبل ظهري حبل عصبي",
+}
+
+# عبارات كاملة بمرادفاتها كما ترد بالكتاب: «ماهو ثابت الجذب الكوني» يجب أن يصل لصفحة القانون نفسه
+_PHRASE_SYNONYMS = {
+    "ثابت الجذب الكوني": "ثابت الجذب الكوني ثابت الجاذبية قانون الجذب الكوني العام نيوتن G قيمة ثابت",
+    "ثابت الجاذبيه": "ثابت الجذب الكوني ثابت الجاذبية قانون الجذب الكوني العام نيوتن G",
+    "قانون الجذب الكوني": "قانون الجذب الكوني العام نيوتن ثابت الجذب الكوني قوة جذب كتلتين مربع المسافة",
+    "الجذب العام": "قانون الجذب الكوني العام نيوتن ثابت الجذب",
+    "حفظ الزخم": "حفظ الزخم نظام مغلق معزول لا يتغير زخم قبل بعد تصادم",
+    "حفظ الكتله": "نظام مغلق لا يكتسب كتلة ولا يفقدها كتلة ثابتة",
+    "قانون كبلر الاول": "القانون الأول لكبلر مدارات إهليليجية الشمس إحدى البؤرتين",
+    "قانون كبلر الثاني": "القانون الثاني لكبلر مساحات متساوية أزمان متساوية خط وهمي الشمس",
+    "قانون كبلر الثالث": "القانون الثالث لكبلر مربع النسبة الزمنين الدوريين مكعب النسبة بعديهما الشمس",
+    "الزمن الدوري": "زمن دوري قمر اصطناعي كوكب مدار نصف قطر",
+    "مجال الجاذبيه": "مجال الجاذبية شدة تسارع جاذبية سطح كوكب",
+    "طاقه حركيه": "طاقة حركية نصف كتلة مربع سرعة",
+    "طاقه الوضع": "طاقة وضع جاذبية كتلة تسارع ارتفاع",
+    "حفظ الطاقه": "حفظ الطاقة الميكانيكية حركية وضع مجموع ثابت",
+    "الفائده الميكانيكيه": "فائدة ميكانيكية قوة مقاومة قوة مؤثرة آلات لا توجد وحدة",
+    "كميه التحرك": "زخم كمية تحرك كتلة سرعة متجهة",
+    "النظام المغلق": "نظام مغلق لا يكتسب كتلة ولا يفقدها",
+    "النظام المعزول": "نظام معزول محصلة قوى خارجية صفر",
+    "الوسائد الهوائيه": "وسائد هوائية زيادة زمن تصادم تقليل قوة دفع",
+    "التمثيل الضوئي": "تمثيل ضوئي بناء ضوئي بلاستيدات خضراء جلوكوز أكسجين",
+    "التنفس الخلوي": "تنفس خلوي ميتوكندريا طاقة جلوكوز أكسجين",
 }
 
 # تصحيح إملائي محلي فوري لأشهر كلمات المناهج كما يكتبها الطلاب خطأً
@@ -425,6 +515,14 @@ def correct_query(query):
 def local_search_terms(query):
     """مصطلحات فصحى مرادفة لبحث الكتاب، مشتقة من كلمات الطالب كما كتبها (عامية أو مختصرة)."""
     out = []
+    qn = " " + norm(query) + " "
+    for phrase, extra in _PHRASE_SYNONYMS.items():
+        if " " + norm(phrase) + " " in qn or norm(phrase) in qn:
+            for e in norm(extra).split():
+                if e not in out:
+                    out.append(e)
+    if re.search(r"(?<![A-Za-z])G(?![A-Za-z])", query or ""):
+        out += [e for e in norm("ثابت الجذب الكوني قانون الجذب نيوتن").split() if e not in out]
     for w in correct_query(query).split():
         variants = [w]
         if w.startswith("وال") and len(w) > 5:
@@ -449,9 +547,25 @@ _REQ_PATTERNS = [
     ("تعريف", ("تعريف", "عرف", "ما هو", "ماهو", "ايش هو", "وش هو", "وش يعني", "معنى")),
 ]
 
+_DEF_PREFIXES = ("ماهو", "ماهي", "ما هو", "ما هي", "ايش هو", "ايش هي", "وش هو", "وش هي",
+                 "وش يعني", "ايش يعني", "يعني ايش", "يعني وش", "شنو", "شو هو", "عرف", "تعريف", "معنى")
+
+def canonical_query(query):
+    """«ماهو X» = «تعريف X» = «ايش هو X» = «وش يعني X»: صيغة واحدة للبحث والكاش فلا تختلف النتيجة بالصياغة."""
+    q = norm(query)
+    for pre in sorted(_DEF_PREFIXES, key=len, reverse=True):
+        pn = norm(pre)
+        if q == pn:
+            return q
+        if q.startswith(pn + " "):
+            return "تعريف " + q[len(pn) + 1:]
+    return q
+
 def classify_request(query):
     """تصنيف محلي فوري لنوع طلب الطالب (بدون موديل) يُمرَّر للتعليمات فلا يضيع الموديل وقتاً في التخمين."""
     q = " " + norm(query) + " "
+    if canonical_query(query).startswith("تعريف ") and not any(k in q for k in ("احسب", "اوجد", "جدول", "اختبرني", "قارن")):
+        return "تعريف"
     if re.search(r"\d", query or "") and any(k in q for k in ("احسب", "اوجد", "حل", "كم", "مقدار")):
         return "مسألة حسابية"
     for kind, keys in _REQ_PATTERNS:
@@ -853,7 +967,7 @@ def _rects_of_matched(page, matched):
         inside = [w for w in all_words if (w[5], w[6]) == key
                   and r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
                   and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) - len(ws) > max(8, len(ws) * 2):
+        if len(inside) - len(ws) > max(4, len(ws)):
             return []
         rects.append(r)
     rects.sort(key=lambda r: (r.y0, r.x0))
@@ -889,89 +1003,80 @@ def _sim_forms(nt_word, forms):
 
 
 def locate_rects(page, exact_text):
-    """يحدّد جملة الإجابة في طبقة نص PDF. الجملة موجودة بالصفحة فالتحديد إلزامي:
-    مطابقة بأي ترتيب كلمات (RTL معكوس كلياً أو جزئياً) وبأي اتجاه حروف، بنافذة متجاورة
-    في نفس الأسطر/الفقرة؛ ثم مقطع مميز قصير (3-4 كلمات) يُوسَّع؛ ثم أقرب سطر.
-    كلمات مبعثرة بعيدة لا تجتمع في نافذة واحدة فتُرفض. الإطار حول كلمات الجملة وحدها."""
+    """تحديد احترافي: محاذاة متتابعة (DP) لجملة الإجابة داخل كلمات الصفحة، بأي ترتيب
+    قراءة (RTL) وبأي اتجاه حروف، مع عقوبة على الفجوات والأسطر الزائدة. يختار أضيق نافذة
+    تحمل أغلب الكلمات المميزة، فلا يمتد الإطار لفقرة كاملة ولا يلتقط كلمات متكررة من
+    فقرات مجاورة. الإطار حول كلمات الجملة وحدها في أسطرها."""
     nt = [x for x in norm(exact_text).split() if x and not x.isdigit()]
     m = len(nt)
     if m < 2:
         return []
     distinctive = {i for i, w in enumerate(nt) if len(w) >= 3 and w not in _COMMON}
-    need = max(2, int(m * 0.7 + 0.999)) if m >= 5 else m - 1
-    best = None        # (hits, distinctive_hits, -span, matched)
-    fallback = None
-    seen = set()
+    if not distinctive:
+        distinctive = set(range(m))
+    best = None  # (score, matched)
     for seq in _word_seqs(page):
         seq = [w for w in seq if norm(w[4]).replace(" ", "") and not norm(w[4]).replace(" ", "").isdigit()]
-        sig = tuple(id(w) for w in seq)
-        if sig in seen or not seq:
+        if not seq:
             continue
-        seen.add(sig)
         forms = [_word_forms(w[4]) for w in seq]
-        # لكل كلمة صفحة: أي كلمات الجملة تطابقها وبأي قوة
-        matches = []
-        for f in forms:
-            d = {}
-            for a, tw in enumerate(nt):
-                v = _sim_forms(tw, f)
-                if v:
-                    d[a] = v
-            matches.append(d)
-        for length in {min(len(seq), m + 3), min(len(seq), m)}:
-            if length < 2:
-                continue
-            counts = [0] * m
-            for j in range(length):
-                for a in matches[j]:
-                    counts[a] += 1
-            for i in range(len(seq) - length + 1):
-                if i:
-                    for a in matches[i - 1]:
-                        counts[a] -= 1
-                    for a in matches[i + length - 1]:
-                        counts[a] += 1
-                hits = sum(1 for c in counts if c)
-                dhits = sum(1 for a in distinctive if counts[a])
-                if hits < 3 and hits < need:
-                    continue
-                # اختر كلمة صفحة مميزة لكل كلمة جملة مطابقة (الأقوى أولاً)
-                used_idx, matched = set(), []
-                order = sorted(range(i, i + length), key=lambda j: -max(matches[j].values(), default=0))
-                taken = set()
-                for j in order:
-                    cand = [a for a in matches[j] if a not in taken]
-                    if cand:
-                        a = max(cand, key=lambda a: matches[j][a])
-                        taken.add(a)
-                        used_idx.add(j)
-                        matched.append(seq[j])
-                if len(matched) < 2:
-                    continue
-                if len({(w[5], w[6]) for w in matched}) > 3:
-                    continue
-                span = (max(used_idx) - min(used_idx) + 1) if used_idx else length
-                if span - len(matched) > 5:
-                    continue    # فجوات كبيرة = كلمات مبعثرة
-                # نافذة واحدة متجاورة فقط: الكلمات المميزة أولاً، والشائعة (ينص/على/بين) لا تصنع موضعاً وحدها
-                dneed = max(2, int(len(distinctive) * 0.7 + 0.999)) if len(distinctive) >= 3 else 1
-                cand = (dhits, len(taken), -span, matched)
-                if dhits >= dneed and len(taken) >= need:
-                    if best is None or cand[:3] > best[:3]:
-                        best = cand
-                elif dhits >= 3 and dhits >= max(3, int(len(distinctive) * 0.6 + 0.999)) and len(taken) >= 3:
-                    if fallback is None or cand[:3] > fallback[:3]:
-                        fallback = cand
-    chosen = best or fallback
-    if chosen is None:
+        for target in (nt, nt[::-1]):
+            # sim[j][a]: قوة مطابقة كلمة الصفحة j لكلمة الجملة a
+            sim = [[_sim_forms(tw, forms[j]) for tw in target] for j in range(len(seq))]
+            # DP: أفضل محاذاة تنتهي عند (j,a) مع تتبع المسار؛ فجوة كلمة صفحة = -1.5، تخطي كلمة جملة = -3
+            NEG = -1e9
+            dp = [[NEG] * m for _ in range(len(seq))]
+            parent = [[None] * m for _ in range(len(seq))]
+            for j in range(len(seq)):
+                for a in range(m):
+                    if not sim[j][a]:
+                        continue
+                    wgt = (4.0 if (a if target is nt else m - 1 - a) in distinctive else 1.0) + sim[j][a]
+                    cand, par = wgt, None
+                    if a:
+                        for pj in range(max(0, j - 4), j):
+                            if dp[pj][a - 1] > NEG / 2:
+                                v = dp[pj][a - 1] + wgt - 1.5 * (j - pj - 1)
+                                if v > cand:
+                                    cand, par = v, (pj, a - 1)
+                        # تخطي كلمة جملة واحدة (اختلاف صياغة) بعقوبة
+                        if a >= 2:
+                            for pj in range(max(0, j - 4), j):
+                                if dp[pj][a - 2] > NEG / 2:
+                                    v = dp[pj][a - 2] + wgt - 3.0 - 1.5 * (j - pj - 1)
+                                    if v > cand:
+                                        cand, par = v, (pj, a - 2)
+                    dp[j][a], parent[j][a] = cand, par
+            # أفضل نهاية: تغطية كلمات مميزة عالية وامتداد ضيق وأسطر قليلة
+            for j in range(len(seq)):
+                for a in range(m):
+                    if dp[j][a] <= NEG / 2:
+                        continue
+                    path, cur = [], (j, a)
+                    while cur is not None:
+                        path.append(cur)
+                        cur = parent[cur[0]][cur[1]]
+                    path.reverse()
+                    hit_a = {(x[1] if target is nt else m - 1 - x[1]) for x in path}
+                    dhits = len(hit_a & distinctive)
+                    if dhits < max(2, int(len(distinctive) * 0.65 + 0.999)):
+                        continue
+                    if len(hit_a) < max(2, int(m * 0.55 + 0.999)):
+                        continue
+                    matched = [seq[x[0]] for x in path]
+                    lines = len({(w[5], w[6]) for w in matched})
+                    if lines > 3:
+                        continue
+                    span = path[-1][0] - path[0][0] + 1
+                    score = dp[j][a] - 2.0 * max(0, span - len(path)) - 3.0 * (lines - 1)
+                    if best is None or score > best[0]:
+                        best = (score, matched)
+    if best is None:
         return []
-    matched = chosen[3]
-    # أسطر الجملة وحدها: سطر لا يحمل كلمة مميزة من الجملة (مثل «ينص» بفقرة مجاورة) يُحذف إطاره
+    matched = best[1]
     dwords = [nt[i] for i in distinctive]
-    keep_lines = set()
-    for w in matched:
-        if any(_sim_forms(dw, _word_forms(w[4])) for dw in dwords):
-            keep_lines.add((w[5], w[6]))
+    keep_lines = {(w[5], w[6]) for w in matched
+                  if any(_sim_forms(dw, _word_forms(w[4])) for dw in dwords)}
     if keep_lines:
         matched = [w for w in matched if (w[5], w[6]) in keep_lines]
     return _rects_of_matched(page, matched)
@@ -1009,12 +1114,12 @@ def _validated_box_rects(page, rects, highlight=""):
         r = fitz.Rect(r) & page_rect
         if r.is_empty or r.width < 4 or r.height < 4:
             continue
-        if r.height > page_rect.height * 0.12 or r.width > page_rect.width * 0.98:
+        if r.height > page_rect.height * 0.08 or r.width > page_rect.width * 0.98:
             continue                         # صندوق ضخم يغطي فقرة: مرفوض
         inside = [w for w in words
                   if r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
                   and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) < 2 or len(inside) > 30:
+        if len(inside) < 2 or len(inside) > 20:
             continue                         # كلمة واحدة أو فقرة كاملة: لا يكفي لتحديد جملة
         if len({(w[5], w[6]) for w in inside}) > 4:
             continue
@@ -1026,8 +1131,15 @@ def _validated_box_rects(page, rects, highlight=""):
         # صندوق لا يحمل كلمات مميزة من جملة الإجابة نفسها مرفوض (لا إطار حول «ينص» بفقرة أخرى)
         if nt and not any(_sim_forms(tw, _word_forms(w[4])) for w in inside for tw in nt):
             continue
+        # سطر بلا كلمة مميزة من الجملة لا يدخل الإطار (لا فقرة مجاورة)
+        if nt:
+            dlines = {(w[5], w[6]) for w in inside
+                      if any(_sim_forms(tw, _word_forms(w[4])) for tw in nt)}
+            inside = [w for w in inside if (w[5], w[6]) in dlines]
+            if len(inside) < 2:
+                continue
         total += len(inside)
-        if total > 32:
+        if total > 24:
             return []
         for w in inside:
             out_by_line.setdefault((w[5], w[6]), []).append(w)
@@ -1160,8 +1272,8 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
             if not pending:
                 pending.add(ex.submit(one, *attempts[nxt]))
                 nxt += 1
-            can_hedge = nxt < len(attempts) and nxt < 2   # hedge واحد فقط: لا إطلاق متوازٍ متكرر
-            done, _ = wait(pending, timeout=hedge if can_hedge else None, return_when=FIRST_COMPLETED)
+            can_hedge = nxt < len(attempts) and nxt < 2   # hedge واحد فقط
+            done, _ = wait(pending, timeout=(max(hedge, 8.0) if hard else hedge) if can_hedge else None, return_when=FIRST_COMPLETED)
             if not done:                       # تأخر الأول: أطلق الثاني بالتوازي مرة واحدة
                 pending.add(ex.submit(one, *attempts[nxt]))
                 nxt += 1
@@ -1185,6 +1297,10 @@ _ANSWER_FIX = [
     ("تجتمع الشمس", "تكون الشمس"), ("تجتمع الشمس في", "تكون الشمس في"),
     ("إحدى بؤرتي", "إحدى البؤرتين"), ("احدى بؤرتي", "إحدى البؤرتين"),
     ("في إحدى بؤرتين", "في إحدى البؤرتين"), ("إهليجية", "إهليليجية"),
+    ("مجموع زخواص", "مجموع زخم"), ("زخواص الأجسام", "زخم الأجسام"), ("زخواص", "زخم"),
+    ("ماهو", "ما هو"), ("ماهي", "ما هي"), ("القيصفحة", "القياس"),
+    ("ثابتا قبل", "ثابتًا قبل"), ("يبقى ثابتا", "يبقى ثابتًا"),
+    ("الجذب الكونيي", "الجذب الكوني"), ("الزخن", "الزخم"), ("الكتله", "الكتلة"),
 ]
 
 
@@ -1227,6 +1343,9 @@ def parse_reply(raw, page_indices):
     m = re.search(r"(?m)^\s*EXACT_TEXT\s*:\s*(.+)$", raw)
     if m:
         highlight = fix_answer_spelling(m.group(1).strip(" \"'«»"))
+        # الاقتباس نص عربي من الكتاب أبداً لا معادلة LaTeX خام تظهر للطالب
+        if "\\frac" in highlight or "$$" in highlight or not re.search(r"[\u0621-\u064A]{3}", highlight):
+            highlight = ""
     return answer, page_idx, printed, boxes, highlight
 
 
@@ -1253,6 +1372,7 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "(الأمثلة لطريقة الفهم فقط، لا تنقل أي معلومة منها؛ مصدر المعلومة هو الكتاب المرفق وحده):\n"
         "«ايش هو قانون حفظ الكتله» = مصطلح غير موجود بهذا الاسم في الكتاب: ابدأ صراحة بأن (قانون حفظ الكتلة) غير موجود بهذا الاسم/بنص صريح في الكتاب، ثم اشرح المعنى المقصود نفسه (مجموع الكتل قبل التفاعل أو التصادم يساوي مجموعه بعده؛ الكتلة لا تُفقد ولا تُكتسب) مستنداً لأقرب نص بالكتاب (النظام المغلق لا يكتسب كتلة ولا يفقدها، صفحة 75) دون ادعاء أن الكتاب يسميه قانون حفظ الكتلة، ولا تكتفِ بتعريف النظام المغلق وحده.\n"
         "«عطني قانون الزخن» = قانون الزخم: الاسم والقانون بالرموز كما في الكتاب ووحدة القياس ورقم الصفحة.\n"
+        "«ماهو X» و«تعريف X» و«ايش هو X» و«وش يعني X» كلها طلب تعريف واحد لنفس المصطلح؛ لا تختلف إجابتك باختلاف الصياغة. مثال: «ماهو ثابت الجذب الكوني» = تعريفه وقيمته ووحدته من صفحة قانون الجذب الكوني العام (الثابت G)، لا تقل غير موجود.\n"
         "«سياره كتلتها 1000 وسرعتها 20 كم زخمها» = مسألة: معطيات وقانون وخطوات وناتج بوحدته.\n"
         "«وش الفرق بين الدفع والزخم» = مقارنة في جدول نصي من الكتاب فقط.\n"
         "«جدول قوانين الفصل ذا» = جدول بالأعمدة الأربعة: اسم القانون، القانون بالرموز، وحدة القياس، رقم الصفحة.\n"
@@ -1277,12 +1397,12 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "التلخيص: نقاط قصيرة مرتبة من الكتاب فقط دون أي معلومة من خارجه. "
         "شرح المثال: اشرح مثال الكتاب نفسه خطوة خطوة بنفس أرقامه، ولا تخترع مثالاً جديداً بأرقام من عندك. "
         "وفي كل الأنواع ابدأ بالجواب المباشر الدقيق قبل الشرح.\n"
-        "4) التزم بنص الكتاب ومصطلحاته العلمية عند الاقتباس، واجعل EXACT_TEXT منسوخاً حرفياً من الكتاب كما هو، "
+        "4) التزم بنص الكتاب ومصطلحاته العلمية عند الاقتباس، واجعل EXACT_TEXT جملة عربية منسوخة حرفياً من الكتاب كما هي، لا معادلة ولا LaTeX أبداً (المعادلة تظهر في الإجابة فقط بصيغة $$...$$)، "
         "بدون إعادة صياغة أو تغيير أي كلمة أو رقم أو رمز فيه.\n"
         "5) إذا كان طلب الطالب غامضاً جداً بحيث لا يمكن فهم مقصوده ولا تصنيفه (كلمة واحدة مبهمة أو طلب ناقص لا يحدد موضوعاً)، "
         "فلا تخمّن ولا تخترع صفحة؛ اسأله سؤال توضيح واحداً قصيراً فقط يعرض عليه خيارين واضحين إن أمكن، "
         "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً. أما إذا أمكن فهم المقصود ولو بصياغة عامية فأجب مباشرة دون سؤال توضيح.\n"
-        "6) إذا سأل الطالب عن مصطلح أو قانون أو اسم غير موجود بنص صريح بهذا الاسم في الصفحات المرفقة، لكن معناه أو أقرب نص له موجود فيها: "
+        "6) قبل الحكم بعدم الوجود ابحث بكل مرادفات المصطلح وصيغه (ثابت الجذب الكوني/ثابت الجاذبية/G/قانون الجذب العام) وفي كل الصفحات المرفقة؛ إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة والتحديد ولا تقل غير موجود. إذا سأل الطالب عن مصطلح أو قانون أو اسم غير موجود بنص صريح بهذا الاسم في الصفحات المرفقة، لكن معناه أو أقرب نص له موجود فيها: "
         "ابدأ أول سطر صراحة بأن هذا الاسم غير موجود بنص صريح في الكتاب (اذكر الاسم كما سأل عنه الطالب)، ثم اشرح المعنى المقصود نفسه بوضوح "
         "مستنداً إلى أقرب نص في الكتاب مع رقم صفحته المطبوع، دون ادعاء أن الكتاب يسميه بهذا الاسم، ودون الاكتفاء بتعريف مصطلح آخر قريب؛ "
         "فالطالب يريد معنى ما سأل عنه لا تعريف غيره. وفي هذه الحالة اجعل PAGE وPRINTED_PAGE لصفحة أقرب نص، وEXACT_TEXT جملته الحرفية. "
@@ -1294,7 +1414,7 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "(ب) EXACT_TEXT جملة واحدة فقط من الكتاب تحتوي الإجابة نفسها، لا فقرة ولا جملة مجاورة؛ (ج) رقم الصفحة هو صفحة تلك الجملة نفسها. إذا لم تستطع التحقق فلا تخمّن: قل صراحة ما لم تجده.\n"
         "9) راجع إجابتك وEXACT_TEXT إملائياً كلمة كلمة قبل الإرسال: لا تشكيل مخترع ولا حروف زائدة ولا كلمات مشوهة؛ "
         "اكتب أسماء القوانين والمصطلحات كما في الكتاب تماماً (مثال صحيح: ينص القانون الأول لكبلر على أن الكواكب تتحرك في مدارات إهليليجية، "
-        "وتكون الشمس في إحدى البؤرتين — لا تكتب ينوّص ولا تجتمع الشمس ولا بؤرتي). EXACT_TEXT منسوخ حرفياً دون أي تغيير.\n"
+        "وتكون الشمس في إحدى البؤرتين — لا تكتب ينوّص ولا تجتمع الشمس ولا بؤرتي، ولا زخواص بدل زخم، واكتب ما هو بمسافة لا ماهو). EXACT_TEXT منسوخ حرفياً دون أي تغيير.\n"
         "10) القانون بالرموز يُكتب بصيغة LaTeX بين $$...$$ في سطر مستقل، بنفس شكل الكتاب تماماً: كسور فوق وتحت بـ\\frac، "
         "أسس علوية صغيرة بـ^، ورموز سفلية صغيرة بـ_، مثال: $$\\left(\\frac{T_A}{T_B}\\right)^2=\\left(\\frac{r_A}{r_B}\\right)^3$$ "
         "ولا تكتب القانون أبداً بسطر واحد بعلامات ^ أو / خارج LaTeX مثل (TA/TB)^2. في جدول القوانين ضع القانون داخل الخلية بصيغة $...$ بنفس الطريقة. "
@@ -1446,8 +1566,14 @@ def local_snippet(page, toks, span=2):
     sel = groups[bi:bi + span]
     rects = []
     for g in sel:
-        r = fitz.Rect(g[0][:4])
-        for w in g[1:]:
+        # إطار حول الكلمات المطابقة وحدها لا السطر كاملاً: من أول كلمة مطابقة لآخرها بالسطر
+        hit = [w for w in g if any(t in norm(w[4]).replace(" ", "") or norm(w[4]).replace(" ", "") in t
+                                   for t in toks if len(t) >= 3)]
+        use = hit if hit else []
+        if not use:
+            continue
+        r = fitz.Rect(use[0][:4])
+        for w in use[1:]:
             r = r | fitz.Rect(w[:4])
         rects.append(r)
     text = "\n".join(unicodedata.normalize("NFKC", " ".join(w[4] for w in g)) for g in sel)
@@ -1595,6 +1721,28 @@ def expand_query(query):
         return ""
 
 
+def printed_page_of(page):
+    """الرقم المطبوع من الصفحة نفسها (أسفلها غالباً) لا من تخمين الموديل: كلمة رقمية
+    وحيدة قرب أسفل الصفحة أو أعلاها. يرجع None إن لم يثبت."""
+    try:
+        words = page_words(page)
+        H = page.rect.height or 1
+        cands = []
+        for w in words:
+            t = unicodedata.normalize("NFKC", w[4]).strip()
+            t = t.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+            if t.isdigit() and 1 <= int(t) <= 999:
+                y = (w[1] + w[3]) / 2 / H
+                if y > 0.88 or y < 0.07:
+                    cands.append((abs(y - 0.95) if y > 0.5 else abs(y - 0.04), int(t)))
+        if cands:
+            cands.sort()
+            return cands[0][1]
+    except Exception:
+        pass
+    return None
+
+
 def answer_question(path, key, query, history=""):
     idx = get_index(path, key)
     n_pages = len(idx.norm)
@@ -1607,7 +1755,7 @@ def answer_question(path, key, query, history=""):
                 "verified": False, "_cache": False}
     followup = bool(hist) and (len(norm(query).split()) <= 4 or is_followup_ref(query))
     search_query = (hist[-300:] + " " + query) if followup else query
-    search_query = correct_query(search_query)   # تصحيح إملائي محلي قبل البحث والويب
+    search_query = correct_query(canonical_query(search_query))   # ماهو=تعريف + تصحيح إملائي قبل البحث
     if not small:
         ensure_ocr(path, key, idx, wait=0)   # OCR بالخلفية فقط: لا انتظار تجهيز عند كل سؤال
     pct = 100 if small else idx.pct()
@@ -1660,54 +1808,87 @@ def answer_question(path, key, query, history=""):
                         "verified": True, "_cache": False}
             return {"page_number": None, "pdf_page": None, "answer": NO_MATCH, "highlight": "",
                     "page_image": None, "note": note, "_cache": False}
-        nxt = cands[0] + 1                # الصفحة التالية للأقرب غالباً فيها التتمة
-        order = cands[:3] + ([nxt] if nxt < n_pages else []) + cands[3:]
-        cands = list(OrderedDict.fromkeys(order))[:CAND_PAGES]
+        wide = list(cands)
+        for base in list(cands[:2]):
+            for nb in (base - 1, base + 1):
+                if 0 <= nb < n_pages and nb not in wide:
+                    wide.append(nb)
+        cands = wide[:CAND_PAGES + 1]
 
     doc = fitz.open(path)
     try:
-        pages, dims, used, imgs = [], {}, [], 0
-        limit = 3500 if small else 1800
-        for i in cands:
-            raw_text = doc[i].get_text("text")
-            as_text = (i not in idx.ocr_done) and len(raw_text.strip()) >= 120 and not text_is_broken(raw_text)
-            if as_text:
-                pages.append({"label": f"[صفحة رقم {i + 1}]", "text": llm_page_text(doc[i], toks, limit)})
-                used.append(i)
-            elif imgs < (SMALL_DOC if small else MAX_IMG_PAGES):
-                jpg, pw, ph, z = render_jpeg(doc[i], ANALYSIS_DPI)
-                dims[i] = (pw, ph, z)
-                pages.append({"label": f"صفحة رقم {i + 1} (أبعاد الصورة: {pw}x{ph} بكسل):", "jpeg": jpg})
-                used.append(i)
-                imgs += 1
-        make = (lambda p: image_instructions(query, p, ref, hist)) if dims else (lambda p: text_instructions(query, ref, hist))
+        def attempt(cand_list, extra_note=""):
+            pages, dims, used, imgs = [], {}, [], 0
+            limit = 3500 if small else 1800
+            for i in cand_list:
+                raw_text = doc[i].get_text("text")
+                as_text = (i not in idx.ocr_done) and len(raw_text.strip()) >= 120 and not text_is_broken(raw_text)
+                if as_text:
+                    pages.append({"label": f"[صفحة رقم {i + 1}]", "text": llm_page_text(doc[i], toks, limit)})
+                    used.append(i)
+                elif imgs < (SMALL_DOC if small else MAX_IMG_PAGES + 1):
+                    jpg, pw, ph, z = render_jpeg(doc[i], ANALYSIS_DPI)
+                    dims[i] = (pw, ph, z)
+                    pages.append({"label": f"صفحة رقم {i + 1} (أبعاد الصورة: {pw}x{ph} بكسل):", "jpeg": jpg})
+                    used.append(i)
+                    imgs += 1
+            base_make = (lambda p: image_instructions(query, p, ref, hist)) if dims else (lambda p: text_instructions(query, ref, hist))
+            make = (lambda p: base_make(p) + extra_note) if extra_note else base_make
+            # أقوى موديل متاح فعلياً لكل سؤال (pro إن وُجد) مع تفكير متوسط
+            raw, provider = run_models(pages, make, max_tokens=750 if dims else 650, hard=True)
+            return raw, provider, used, dims
+
         try:
-            kind = classify_request(query)
-            hard = kind in ("مسألة حسابية", "مقارنة", "جدول قوانين")
-            raw, provider = run_models(pages, make, max_tokens=750 if dims else 650, hard=hard)   # يكفي لجدول قوانين/تلخيص دون قطع
+            raw, provider, used, dims = attempt(cands)
         except AIUnavailable:
             pi = 0 if small else cands[0]
             if doc[pi].get_text("text").strip():
                 return local_fallback(doc, pi, toks)
             raise
-
         answer, page_idx, printed, boxes, highlight = parse_reply(raw, used)
+        # لا يُقال «غير موجود» إلا بعد بحث موسّع ثانٍ بكل المرادفات وصفحات أكثر وأقوى موديل
+        if page_idx is None and not small and ("غير موجود" in answer or "من خارج الكتاب" in answer):
+            wide_q = search_query + " " + local_terms + " " + " ".join(terms)
+            wc, _wb = rank_pages(idx.norm, wide_q, top_n=10, comp=comp)
+            expanded = list(OrderedDict.fromkeys(wc + cands))
+            for base in list(expanded[:3]):
+                for nb in (base - 1, base + 1):
+                    if 0 <= nb < n_pages and nb not in expanded:
+                        expanded.append(nb)
+            expanded = expanded[:8]
+            if expanded and expanded != cands:
+                try:
+                    raw2, provider2, used2, dims2 = attempt(expanded,
+                        "\nبحث موسّع ثانٍ: ابحث في كل الصفحات المرفقة وبكل مرادفات المصطلح وصيغه "
+                        "(ماهو/تعريف/ايش هو/وش يعني طلب واحد، وثابت الجذب الكوني = ثابت الجاذبية = G في قانون الجذب الكوني العام). "
+                        "إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة وEXACT_TEXT عربي حرفي، "
+                        "ولا تقل غير موجود إلا إذا غاب المعنى نفسه عن كل الصفحات فعلاً.\n")
+                    a2, pi2, pr2, b2, h2 = parse_reply(raw2, used2)
+                    if pi2 is not None:
+                        answer, page_idx, printed, boxes, highlight = a2, pi2, pr2, b2, h2
+                        provider, used, dims = provider2, used2, dims2
+                except AIUnavailable:
+                    pass
         rects = []
-        if highlight and page_idx is not None:
-            # مطابقة الصفحة المعروضة مع النص المقتبس فعلياً: لا تعرض 74 إذا كانت الجملة في 75
+        # نص التحديد: الاقتباس العربي، وإن غاب/كان معادلة فأول جملة عربية من الإجابة
+        locate_text = highlight
+        if not locate_text and page_idx is not None:
+            for sent in re.split(r"[.\n]", answer):
+                if len(re.findall(r"[\u0621-\u064A]{3,}", sent)) >= 4 and "صفحة" not in sent:
+                    locate_text = sent.strip()
+                    break
+        if locate_text and page_idx is not None:
             found = {}
             for pi in used:
-                # طبقة نص PDF أولاً حتى لو أُرسلت الصفحة صورةً للموديل: التحديد من النص الفعلي لا من BOXES وحدها
-                rr = locate_rects(doc[pi], highlight)
+                rr = locate_rects(doc[pi], locate_text)
                 if rr:
                     found[pi] = rr
             if found and page_idx not in found:
-                page_idx = next(iter(found))   # الصفحة التي تحتوي الجملة فعلياً
-                printed = None                 # لا تدّعِ رقماً مطبوعاً لصفحة أخرى
+                page_idx = next(iter(found))
+                printed = None
             rects = found.get(page_idx, [])
             if not rects and page_idx is not None:
-                # احتياط أخير: أقرب سطر/سطرين لكلمات الاقتباس نفسه (الجملة بالصفحة فلا صفحة بلا إطار)
-                _ht = [t for t in query_tokens(highlight) if t not in _COMMON]
+                _ht = [t for t in query_tokens(locate_text) if t not in _COMMON]
                 _t, _rr = local_snippet(doc[page_idx], _ht, span=2)
                 if len(_ht) >= 3 and sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= max(3, int(len(_ht) * 0.6 + 0.999)):
                     rects = _rr
@@ -1717,12 +1898,18 @@ def answer_question(path, key, query, history=""):
             raw_rects = []
             for b in to_pixel_boxes(boxes, provider, w, h):
                 raw_rects.append(fitz.Rect(min(b[0], b[2]) * k, min(b[1], b[3]) * k, max(b[0], b[2]) * k, max(b[1], b[3]) * k))
-            # BOXES احتياط أخير بتحقق صارم وتقليص لكلمات النص داخلها، دون توسيع لأسطر مجاورة
-            rects = _validated_box_rects(doc[page_idx], raw_rects, highlight)
-        if page_idx is None:   # سؤال توضيح أو معلومة غير موجودة بالكتاب: إجابة نصية دون صفحة
+            rects = _validated_box_rects(doc[page_idx], raw_rects, locate_text)
+        if page_idx is None:
             return {"page_number": None, "pdf_page": None,
                     "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": "",
                     "page_image": None, "note": note, "verified": bool(ref), "_cache": False}
+        # رقم الصفحة من الصفحة المعروضة نفسها يغلب تخمين الموديل، وتصحيح ذكره داخل الإجابة
+        real_printed = printed_page_of(doc[page_idx])
+        if real_printed:
+            if printed and printed != real_printed:
+                answer = re.sub(r"(صفحة رقم\s*)" + str(printed) + r"\b", r"\g<1>" + str(real_printed), answer)
+                answer = re.sub(r"\(صفحة\s*" + str(printed) + r"\)", f"(صفحة {real_printed})", answer)
+            printed = real_printed
         return {"page_number": printed if printed else page_idx + 1, "pdf_page": page_idx + 1,
                 "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": highlight,
                 "page_image": render_page(doc, page_idx, rects), "note": note, "verified": bool(ref),
@@ -1730,13 +1917,12 @@ def answer_question(path, key, query, history=""):
     finally:
         doc.close()
 
-
 _ANS_TTL = 6 * 3600   # كاش إجابات بذاكرة: 6 ساعات كحد أقصى
 def cached_answer(path, key, query, history=""):
     hist = clean_history(history)
     # سؤال متابعة قصير يعتمد على السياق: لا يُكاش كأنه سؤال مستقل
     use_cache = not (hist and (len(norm(query).split()) <= 4 or is_followup_ref(query)))
-    ck = (key, " ".join(query_tokens(query)) or norm(query))
+    ck = (key, " ".join(query_tokens(canonical_query(query))) or norm(canonical_query(query)))
     if use_cache:
         with _ANS_LOCK:
             hit = _ANS_CACHE.get(ck)
@@ -1746,7 +1932,7 @@ def cached_answer(path, key, query, history=""):
             if hit:
                 del _ANS_CACHE[ck]
     result = answer_question(path, key, query, hist)
-    cacheable = result.pop("_cache", False)
+    cacheable = result.pop("_cache", False) and result.get("page_number") is not None
     if cacheable and use_cache:
         with _ANS_LOCK:
             _ANS_CACHE[ck] = (time.time(), dict(result))

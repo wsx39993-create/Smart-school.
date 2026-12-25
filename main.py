@@ -784,86 +784,141 @@ def _line_rects(page):
     return out
 
 
-def _expand_to_lines(page, rects):
-    """يوسّع أي مستطيل صغير (حول كلمة واحدة مثلاً) ليشمل سطر النص الكامل القريب منه.
-    إذا لا طبقة نص، يوسّع العرض لعرض سطر معقول. لا تعبئة ولا خطوط مخططة."""
-    page_rect = page.rect
-    lines = list(_line_rects(page).values())
-    out = []
-    for r in rects or []:
-        r = fitz.Rect(r) & page_rect
-        if r.is_empty or r.width < 2 or r.height < 2:
-            continue
-        if r.height > page_rect.height * 0.14:      # صندوق ضخم غير معقول لسطر إجابة
-            continue
-        # أقرب سطر نصي يتداخل عمودياً مع المستطيل أو قريب منه
-        best, best_gap = None, None
-        for lr in lines:
-            if lr.height > page_rect.height * 0.14:
-                continue
-            gap = 0.0 if not (lr.y1 < r.y0 or lr.y0 > r.y1) else min(abs(lr.y0 - r.y1), abs(r.y0 - lr.y1))
-            if best_gap is None or gap < best_gap:
-                best, best_gap = lr, gap
-        if best is not None and best_gap <= max(10.0, r.height):
-            out.append(fitz.Rect(best.x0, min(best.y0, r.y0), best.x1, max(best.y1, r.y1)))
-        else:
-            # لا سطر نص قريب يمكن التحقق منه: لا نرسم إطاراً مخمّناً مضللاً؛ الصفحة دون إطار خير من إطار غلط
-            continue
-    return out[:6]
+def _word_seqs(page):
+    """تسلسلات كلمات الصفحة بترتيب القراءة: أسطر من الأعلى، وداخل السطر العربي من اليمين.
+    نرجع أيضاً ترتيب الاستخراج الأصلي احتياطاً، والمطابقة في الحالتين متجاورة صارمة."""
+    words = page_words(page)
+    groups = {}
+    for w in words:
+        groups.setdefault((w[5], w[6]), []).append(w)
+    lines = sorted(groups.values(), key=lambda g: (min(w[1] for w in g), min(w[0] for w in g)))
+    logical = []
+    for g in lines:
+        arabic = sum(1 for w in g if _AR_LETTER.search(w[4] or ""))
+        logical += sorted(g, key=lambda w: -w[0]) if arabic >= max(1, len(g) // 2) else sorted(g, key=lambda w: w[0])
+    return [logical, words]
+
+
+def _rects_of_matched(page, matched):
+    """إطار لكل سطر حول كلمات الجملة المطابقة وحدها، لا حول السطر كاملاً ولا أسطر مجاورة.
+    يرفض إن ضم الإطار كلمات غريبة كثيرة أو امتد لأكثر من 3 أسطر: لا إطار خير من إطار غلط."""
+    if not matched:
+        return []
+    by_line = {}
+    for w in matched:
+        by_line.setdefault((w[5], w[6]), []).append(w)
+    if len(by_line) > 3:
+        return []
+    all_words = page_words(page)
+    rects = []
+    for key, ws in by_line.items():
+        r = fitz.Rect(ws[0][:4])
+        for w in ws[1:]:
+            r = r | fitz.Rect(w[:4])
+        # كلمات غريبة تقع مراكزها داخل الإطار في نفس السطر: هامش بسيط فقط (علامة/كلمة ملتصقة)
+        inside = [w for w in all_words if (w[5], w[6]) == key
+                  and r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
+                  and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
+        if len(inside) - len(ws) > 2:
+            return []
+        rects.append(r)
+    rects.sort(key=lambda r: (r.y0, r.x0))
+    return rects
 
 
 def locate_rects(page, exact_text):
-    """يحدّد جملة الإجابة فعلياً في طبقة نص PDF ويرجع إطاراً لكل سطر كامل منها،
-    من أول كلمة لآخر كلمة في السطر، لا حول كلمة واحدة. الأصفر بالكتاب لا يُمسّ."""
-    words = page_words(page)
-    nw = [norm(w[4]).replace(" ", "") for w in words]
+    """يحدّد جملة الإجابة في طبقة نص PDF بمطابقة تسلسل كلمات متجاور فعلياً (تطبيع عربي، ترتيب RTL)،
+    ويرسم الإطار حول كلمات الجملة وحدها. لا مطابقة دقيقة = لا إطار. الأصفر بالكتاب لا يُمسّ."""
     nt = [x for x in norm(exact_text).split() if x]
     m = len(nt)
-    if not m or not nw:
+    if m < 2:
         return []
 
-    def hit(a, b):
-        return a == b or (len(a) >= 3 and len(b) >= 3 and (a in b or b in a))
+    def exact(a, b):
+        return a == b
 
-    best_i, best_hits = -1, 0
-    for i in range(max(1, len(nw) - m + 1)):
-        hits = sum(1 for j in range(m) if i + j < len(nw) and hit(nw[i + j], nt[j]))
-        if hits > best_hits:
-            best_hits, best_i = hits, i
-    if best_i < 0 or best_hits < max(2, int(m * 0.7 + 0.5)):
-        # ترتيب كلمات العربية في PDF قد يختلف عن ترتيب الجملة: جرّب تغطية الأسطر دون ترتيب،
-        # وبنفس شرط التحقق الصارم (أغلب كلمات الجملة في أسطر متتالية) وإلا لا إطار مضلل
-        groups = _line_groups(page)
-        line_toks = [[norm(w[4]).replace(" ", "") for w in grp] for grp in groups]
-        best_cov, best_span = 0, None
-        for a in range(len(groups)):
-            seen = []
-            for b in range(a, min(len(groups), a + 3)):
-                seen += line_toks[b]
-                cov = sum(1 for t in nt if any(hit(x, t) for x in seen))
-                if cov > best_cov:
-                    best_cov, best_span = cov, (a, b)
-        if best_span is None or best_cov < max(2, int(m * 0.7 + 0.5)):
+    def near(a, b):   # كلمة ملتصقة ببادئة/لاحقة في طبقة النص فقط، لا بديل عن كلمة مختلفة
+        return len(a) >= 4 and len(b) >= 4 and (a in b or b in a) and abs(len(a) - len(b)) <= 2
+
+    need_exact = m if m < 5 else m - 1      # خطأ كلمة واحدة كحد أقصى في الجمل الطويلة
+    best = None                              # (exact_hits, near_hits, matched_words)
+    for seq in _word_seqs(page):
+        nw = [norm(w[4]).replace(" ", "") for w in seq]
+        for i in range(len(nw) - m + 1):
+            window = nw[i:i + m]
+            eh = sum(1 for a, b in zip(window, nt) if exact(a, b))
+            if eh < need_exact:
+                continue
+            nh = sum(1 for a, b in zip(window, nt) if exact(a, b) or near(a, b))
+            if nh < m:                       # كل موضع في التسلسل يجب أن يطابق كلمته
+                continue
+            if best is None or (eh, nh) > (best[0], best[1]):
+                best = (eh, nh, seq[i:i + m])
+    if best is None:
+        return []
+    return _rects_of_matched(page, best[2])
+
+
+def _validated_box_rects(page, rects):
+    """BOXES من الموديل احتياط أخير فقط، وبعد تحقق صارم: يُقلَّص كل صندوق لكلمات النص داخله فعلاً،
+    ويُرفض الصندوق الضخم أو الممتد لأسطر كثيرة أو الذي لا يحتوي كلمات كافية. لا توسيع لأسطر كاملة."""
+    page_rect = page.rect
+    words = page_words(page)
+    if not words:
+        return []
+    # ادمج الصناديق المتداخلة/المتقاربة على نفس السطر أولاً ثم تحقق من المدمج
+    raw = []
+    for r in rects or []:
+        r = fitz.Rect(r) & page_rect
+        if not r.is_empty and r.width >= 2 and r.height >= 2:
+            raw.append(r)
+    raw.sort(key=lambda r: (round(r.y0 / 6), r.x0))
+    merged = []
+    for r in raw:
+        placed = False
+        for i, m in enumerate(merged):
+            v_overlap = min(m.y1, r.y1) - max(m.y0, r.y0)
+            if v_overlap > 0.5 * min(m.height, r.height) and r.x0 <= m.x1 + 18 and m.x0 <= r.x1 + 18:
+                merged[i] = m | r
+                placed = True
+                break
+        if not placed:
+            merged.append(r)
+    out_by_line = {}
+    total = 0
+    for r in merged:
+        r = fitz.Rect(r) & page_rect
+        if r.is_empty or r.width < 4 or r.height < 4:
+            continue
+        if r.height > page_rect.height * 0.07 or r.width > page_rect.width * 0.96:
+            continue                         # صندوق ضخم يغطي فقرة: مرفوض
+        inside = [w for w in words
+                  if r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
+                  and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
+        if len(inside) < 3 or len(inside) > 22:
+            continue                         # كلمة واحدة أو فقرة كاملة: لا يكفي لتحديد جملة
+        if len({(w[5], w[6]) for w in inside}) > 3:
+            continue
+        union = fitz.Rect(inside[0][:4])
+        for w in inside[1:]:
+            union = union | fitz.Rect(w[:4])
+        if r.width * r.height > 4.0 * max(1.0, union.width * union.height):
+            continue                         # الصندوق أكبر بكثير من كلماته: غير موثوق
+        total += len(inside)
+        if total > 24:
             return []
-        line_rects = _line_rects(page)
-        rects = []
-        for grp in groups[best_span[0]:best_span[1] + 1]:
-            k = (grp[0][5], grp[0][6])
-            if k in line_rects:
-                rects.append(line_rects[k])
-        rects.sort(key=lambda r: (r.y0, r.x0))
-        return rects[:6]
-    line_rects = _line_rects(page)
-    keys = []
-    for j in range(m):
-        i = best_i + j
-        if i < len(words) and hit(nw[i], nt[j]):
-            k = (words[i][5], words[i][6])
-            if k not in keys:
-                keys.append(k)
-    rects = [line_rects[k] for k in keys if k in line_rects]
-    rects.sort(key=lambda r: (r.y0, r.x0))
-    return rects[:6]
+        for w in inside:
+            out_by_line.setdefault((w[5], w[6]), []).append(w)
+    if not out_by_line or len(out_by_line) > 3:
+        return []
+    rects_out = []
+    for ws in out_by_line.values():
+        r = fitz.Rect(ws[0][:4])
+        for w in ws[1:]:
+            r = r | fitz.Rect(w[:4])
+        rects_out.append(r)
+    rects_out.sort(key=lambda r: (r.y0, r.x0))
+    return rects_out
 
 
 # ═════════════════════════ الذكاء الاصطناعي ═════════════════════════
@@ -1081,6 +1136,8 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "(هذه المعلومة غير موجودة بنص صريح في صفحات الكتاب المرفقة)، ثم أجب باختصار من معرفتك العامة مع عبارة (من خارج الكتاب)، "
         "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً، ولا تذكر أي رقم صفحة.\n"
         "7) اكتب نصاً عادياً بدون Markdown وبالعربية الفصحى المبسطة، وباختصار صارم: جواب مباشر صحيح في جملة أو جملتين أولاً، ثم شرح قصير عند الحاجة فقط، بلا حشو ولا تكرار ولا مقدمات؛ لا تتجاوز خمس جمل في التعريفات والقوانين.\n"
+        "8) قبل الإرسال تحقق صامتاً من ثلاثة أشياء وأصلح أي خلل: (أ) جوابك عن المصطلح الذي سأل عنه الطالب نفسه لا عن مصطلح قريب منه، ولا تخلط بين مصطلحين في جواب واحد؛ "
+        "(ب) EXACT_TEXT جملة واحدة فقط من الكتاب تحتوي الإجابة نفسها، لا فقرة ولا جملة مجاورة؛ (ج) رقم الصفحة هو صفحة تلك الجملة نفسها. إذا لم تستطع التحقق فلا تخمّن: قل صراحة ما لم تجده.\n"
         "بعد الإجابة أضف الأسطر التالية بالضبط، كل واحد في سطر مستقل:\n")
 
 
@@ -1093,7 +1150,7 @@ def text_instructions(query, ref="", history=""):
             "المرفق نصوص صفحات من الكتاب، وكل صفحة بعنوان يبيّن رقمها.\n" + TAIL +
             "PAGE: رقم الصفحة كما في عنوانها (أو 0 إذا لم تجد الإجابة في الصفحات)\n"
             "PRINTED_PAGE: الرقم المطبوع على الصفحة إن ظهر في نصها، وإلا 0\n"
-            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 20 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً من النص كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
+            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 16 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً من النص كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
 
 
 def image_instructions(query, provider, ref="", history=""):
@@ -1107,7 +1164,7 @@ def image_instructions(query, provider, ref="", history=""):
             "المرفق صفحات من الكتاب (صور أو نصوص)، وكل صفحة بعنوان يبيّن رقمها.\n" + TAIL +
             "PAGE: رقم الصفحة المرفقة كما في عنوانها (أو 0)\n"
             "PRINTED_PAGE: الرقم المطبوع على الصفحة نفسها (غالباً أسفلها) أو 0\n" + boxes +
-            "EXACT_TEXT: جملة واحدة قصيرة فقط من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
+            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 16 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
 
 
 def render_jpeg(page, dpi, max_side=1600, quality=75, max_bytes=3_500_000):
@@ -1234,32 +1291,6 @@ def local_snippet(page, toks, span=2):
         rects.append(r)
     text = "\n".join(unicodedata.normalize("NFKC", " ".join(w[4] for w in g)) for g in sel)
     return text, rects
-
-
-def locate_local(path, key, query):
-    """بحث محلي فوري بدون ذكاء اصطناعي: رقم الصفحة المحتملة + تظليل (يُستبدل بإجابة الذكاء الاصطناعي)."""
-    idx = get_index(path, key)
-    local_terms = local_search_terms(query)
-    topic = detect_topic(query)
-    if topic:
-        local_terms = (local_terms + " " + topic).strip()
-    cands, best = rank_pages(idx.norm, correct_query(query), top_n=3)
-    if local_terms:
-        lc, lb = rank_pages(idx.norm, local_terms, top_n=3)
-        if lc:
-            cands, best = rrf([cands, lc])[:3] if cands else lc, max(best, lb)
-    if not cands or best <= 0:
-        return {"found": False}
-    doc = fitz.open(path)
-    try:
-        pi = cands[0]
-        text, rects = local_snippet(doc[pi], query_tokens(query + " " + local_terms))
-        if text_is_broken(doc[pi].get_text("text")):
-            text = ""
-        return {"found": True, "page_number": pi + 1, "pdf_page": pi + 1, "snippet": text,
-                "page_image": render_page(doc, pi, rects)}
-    finally:
-        doc.close()
 
 
 def local_fallback(doc, pi, toks):
@@ -1510,20 +1541,15 @@ def answer_question(path, key, query, history=""):
             if found and page_idx not in found:
                 page_idx = next(iter(found))   # الصفحة التي تحتوي الجملة فعلياً
                 printed = None                 # لا تدّعِ رقماً مطبوعاً لصفحة أخرى
-            rects = found.get(page_idx, [])
-            if not rects:
-                try:
-                    rects = _expand_to_lines(doc[page_idx], list(doc[page_idx].search_for(highlight))[:6])
-                except Exception:
-                    rects = []
+            rects = found.get(page_idx, [])   # لا مطابقة دقيقة = صفحة دون إطار، أبداً إطار مخمّن
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z
             raw_rects = []
             for b in to_pixel_boxes(boxes, provider, w, h):
                 raw_rects.append(fitz.Rect(min(b[0], b[2]) * k, min(b[1], b[3]) * k, max(b[0], b[2]) * k, max(b[1], b[3]) * k))
-            # تحقق من BOXES: الصندوق الصغير حول كلمة يُوسَّع لسطر النص الكامل، والضخم يُرفض
-            rects = _expand_to_lines(doc[page_idx], raw_rects)
+            # BOXES احتياط أخير بتحقق صارم وتقليص لكلمات النص داخلها، دون توسيع لأسطر مجاورة
+            rects = _validated_box_rects(doc[page_idx], raw_rects)
         if page_idx is None:   # سؤال توضيح أو معلومة غير موجودة بالكتاب: إجابة نصية دون صفحة
             return {"page_number": None, "pdf_page": None,
                     "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": "",
@@ -1889,28 +1915,6 @@ def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(.
         return JSONResponse(status_code=410, content={"error": msg, "error_ar": msg, "retry": False})
     os.utime(path, None)
     return respond(lambda: cached_answer(path, file_id, query, history))
-
-
-@app.get("/api/locate")
-def locate_in_book(request: Request, book_code: str = Query(...), query: str = Query(..., min_length=2, max_length=300)):
-    if not rate_ok(request, "loc", 60):
-        return too_many()
-    path = book_path(book_code)
-    if not path:
-        return JSONResponse(status_code=404, content={"found": False})
-    return respond(lambda: locate_local(path, book_key(path), query))
-
-
-@app.get("/api/custom/locate")
-def custom_locate(request: Request, file_id: str = Query(...), query: str = Query(..., min_length=2, max_length=300)):
-    if not rate_ok(request, "loc", 60):
-        return too_many()
-    if not re.fullmatch(r"[0-9a-f]{40}", file_id):
-        return JSONResponse(status_code=400, content={"found": False})
-    path = os.path.join(UPLOAD_DIR, file_id + ".pdf")
-    if not os.path.exists(path):
-        return JSONResponse(status_code=410, content={"found": False})
-    return respond(lambda: locate_local(path, file_id, query))
 
 
 # ───────────── لوحة الإدارة ─────────────
@@ -2454,11 +2458,10 @@ function showError(msg,retry,detail){
 function showResult(d,o){
   o=o||{};
   const same=d.pdf_page===d.page_number;
-  $('out').innerHTML=`<div class="res"><div class="rtop">${d.page_number?`<div class="med"><small>${t('page')}</small><b>${esc(d.page_number)}</b></div>`:''}${same||!d.pdf_page||o.pending?'':`<span class="fp">${t('pdfPage')}: ${esc(d.pdf_page)}</span>`}</div>
+  $('out').innerHTML=`<div class="res"><div class="rtop">${d.page_number?`<div class="med"><small>${t('page')}</small><b>${esc(d.page_number)}</b></div>`:''}${same||!d.pdf_page?'':`<span class="fp">${t('pdfPage')}: ${esc(d.pdf_page)}</span>`}</div>
    ${d.note?`<p class="note">${esc(d.note)}</p>`:''}
    ${d.detail?`<p dir="ltr" class="hint">${esc(d.detail)}</p>`:''}
    ${d.verified?`<p class="vchip">✓ ${t('verified')}</p>`:''}
-   ${o.pending?`<p class="aiwait"><span class="dot"></span>${t('aiThinking')}</p>`:''}
    ${d.answer?`<p class="atext">${esc(d.answer)}</p>`:''}
    ${d.highlight?`<blockquote><small>${t('fromBook')}</small>${esc(d.highlight)}</blockquote>`:''}
    ${d.page_image?`<figure><img src="${d.page_image}" alt="" onclick="zoomImg(this.src)"><figcaption>${t('pageCap')}</figcaption></figure>`:''}</div>`;
@@ -2466,42 +2469,36 @@ function showResult(d,o){
 }
 function zoomImg(src){$('zimg').src=src;$('zoom').classList.add('on')}
 let runId=0,lastQA="";
-function localView(d,note){return {page_number:d.page_number,pdf_page:d.pdf_page,highlight:d.snippet,page_image:d.page_image,note:note}}
-async function runAsk(urlLocate,urlAsk){
-  const my=++runId;lastRun=()=>runAsk(urlLocate,urlAsk);
+async function runAsk(urlAsk){
+  // لا نتيجة مؤقتة أبداً: مؤشر انتظار فقط، ثم الإجابة النهائية المتحقق منها مرة واحدة
+  const my=++runId;lastRun=()=>runAsk(urlAsk);
   $('go').disabled=true;loading();
   const ctrl=new AbortController(),to=setTimeout(()=>ctrl.abort(),130000);
-  let local=null,done=false;
-  fetch(urlLocate,{signal:ctrl.signal}).then(r=>r.ok?r.json():null).then(d=>{
-    if(d&&d.found&&!done&&my===runId){local=d;clearInterval(timer);showResult(localView(d),{pending:true})}
-  }).catch(()=>{});
   try{
     const r=await fetch(urlAsk,{signal:ctrl.signal});const txt=await r.text();let d;
     try{d=JSON.parse(txt)}catch(_){d={error_ar:t('errServer')}}
     if(my!==runId)return;
-    done=true;clearInterval(timer);
-    if(r.ok){showResult(d,{noscroll:!!local});try{lastQA=("سؤال سابق: "+decodeURIComponent((urlAsk.split("query=")[1]||"").split("&")[0])+" | جواب سابق: "+(d.answer||"").slice(0,500)).slice(0,1100)}catch(_){}}
-    else if(local)showResult(localView(local,t('aiFail')),{noscroll:true});
+    clearInterval(timer);
+    if(r.ok){showResult(d);try{lastQA=("سؤال سابق: "+decodeURIComponent((urlAsk.split("query=")[1]||"").split("&")[0])+" | جواب سابق: "+(d.answer||"").slice(0,500)).slice(0,1100)}catch(_){}}
     else showError(d.error_ar||d.error||t('errServer'),d.retry!==false,d.detail);
   }catch(e){
     if(my!==runId)return;
-    done=true;clearInterval(timer);
-    if(local)showResult(localView(local,t('aiFail')),{noscroll:true});
-    else showError(e.name==='AbortError'?t('errSlow'):t('errNet'),true);
+    clearInterval(timer);
+    showError(e.name==='AbortError'?t('errSlow'):t('errNet'),true);
   }finally{clearTimeout(to);if(my===runId){const b=$('go');if(b)b.disabled=false}}
 }
 function doAsk(){
   const q=$('q').value.trim();if(!q){$('q').focus();return}
   const c=encodeURIComponent(Sub().code),qq=encodeURIComponent(q);
   const hh=lastQA?`&history=${encodeURIComponent(lastQA)}`:"";
-  runAsk(`/api/locate?book_code=${c}&query=${qq}`,`/api/search?book_code=${c}&query=${qq}${hh}`);
+  runAsk(`/api/search?book_code=${c}&query=${qq}${hh}`);
 }
 function doCustom(){
   if(!state.custom){$('f').click();return}
   const q=$('q').value.trim();if(!q){$('q').focus();return}
   const id=state.custom.id,qq=encodeURIComponent(q);
   const hh=lastQA?`&history=${encodeURIComponent(lastQA)}`:"";
-  runAsk(`/api/custom/locate?file_id=${id}&query=${qq}`,`/api/custom/ask?file_id=${id}&query=${qq}${hh}`);
+  runAsk(`/api/custom/ask?file_id=${id}&query=${qq}${hh}`);
 }
 
 (async function init(){

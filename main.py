@@ -311,7 +311,7 @@ _STOP = {norm(w) for w in
           # كلمات طلب عامية/أفعال أمر: تصف نوع الطلب لا موضوعه، فلا تُستخدم في البحث داخل الكتاب
           "ابي ابغى ابغا عطني اعطني جيب طلع وريني ورني هات لخص تلخيص قارن مقارنه اختبرني اختبار "
           "سوال سؤال اسئله اسئلة حل حلها احسب اوجد مثال امثله شرح فهمني بسرعه مره تكفى بليز يعني قصدي "
-          "وش ليش ليه كيف عطني جيبلي طلعلي لخصلي قارنبين اختبرني القانون التعريف اشرحها اكثر والمثال طيب زين تمام الحين ذا هذي وشو شنو علمني درسني راجعلي").split()}
+          "وش ليش ليه كيف عطني جيبلي طلعلي لخصلي قارنبين اختبرني القانون التعريف اشرحها اكثر والمثال طيب زين تمام الحين ذا هذي وشو شنو علمني درسني راجعلي حق حقت بتاع كم قد تسوي يسوي وشو").split()}
 
 # كلمات شائعة تتكرر في فقرات كثيرة: لا تُحسب وحدها دليلاً على موضع الجملة
 _COMMON = _STOP | {norm(w) for w in "ينص قانون القانون على أن بين يساوي يكون تكون في من إلى عن لا ما هو هي ذلك هذه هذا الذي التي كل أي عند لدى لدى نحو قبل بعد أيضا كما قد لقد إن لم لن".split()}
@@ -444,7 +444,8 @@ _SYNONYMS = {
     "حبليات": "حبليات حبل ظهري حبل عصبي",
 }
 
-# عبارات كاملة بمرادفاتها كما ترد بالكتاب: «ماهو ثابت الجذب الكوني» يجب أن يصل لصفحة القانون نفسه
+# تلميحات مرادفات إضافية فقط (لا يعتمد عليها النظام): الحل العام لأي مادة هو فهم النية +
+# التصحيح الإملائي من مفردات الكتاب نفسه + اشتقاق جملة التحديد من الصفحة + بوابة جودة عامة.
 _PHRASE_SYNONYMS = {
     "ثابت الجذب الكوني": "ثابت الجذب الكوني ثابت الجاذبية قانون الجذب الكوني العام نيوتن G قيمة ثابت",
     "ثابت الجاذبيه": "ثابت الجذب الكوني ثابت الجاذبية قانون الجذب الكوني العام نيوتن G",
@@ -517,17 +518,33 @@ def correct_query(query):
     return " ".join(out)
 
 
+# مرادفات عامية عامة لأي مادة (لغة الطالب لا موضوع بعينه)
+_GENERIC_COLLOQUIAL = {
+    "مقفل": "مغلق", "مسكر": "مغلق", "يطلع": "يخرج يفقد خروج", "يطلعش": "يخرج يفقد",
+    "يدخل": "يدخل يكتسب دخول", "يضيع": "لا يتغير محفوظ ثابت حفظ", "يختفي": "لا يتغير محفوظ ثابت",
+    "ينقص": "لا يتغير ثابت محفوظ", "يزيد": "يتغير يزداد", "بعيده": "بعيد بعد مسافة",
+    "بعيد": "بعد مسافة", "قريب": "قرب مسافة", "شي": "شيء", "شيء": "شيء",
+    "حق": "", "كم": "قيمة مقدار يساوي", "قيمته": "قيمة يساوي مقدار",
+    "وحدته": "وحدة قياس", "وحده": "وحدة قياس", "رمزه": "رمز يرمز له",
+    "اسمه": "يسمى يطلق عليه اسم", "يسمونه": "يسمى يطلق عليه",
+}
+
 def local_search_terms(query):
     """مصطلحات فصحى مرادفة لبحث الكتاب، مشتقة من كلمات الطالب كما كتبها (عامية أو مختصرة)."""
     out = []
+    for w in norm(query).split():
+        for e in norm(_GENERIC_COLLOQUIAL.get(w, "")).split():
+            if e not in out:
+                out.append(e)
     qn = " " + norm(query) + " "
     for phrase, extra in _PHRASE_SYNONYMS.items():
         if " " + norm(phrase) + " " in qn or norm(phrase) in qn:
             for e in norm(extra).split():
                 if e not in out:
                     out.append(e)
-    if re.search(r"(?<![A-Za-z])G(?![A-Za-z])", query or ""):
-        out += [e for e in norm("ثابت الجذب الكوني قانون الجذب نيوتن").split() if e not in out]
+    if re.search(r"(?<![A-Za-z])[A-Za-z](?![A-Za-z])", query or ""):
+        # رمز مفرد بأي مادة: ابحث عن الرمز وقيمته ووحدته كما يرد بالكتاب
+        out += [e for e in norm("رمز يرمز له قيمة ثابت وحدة قياس").split() if e not in out]
     for w in correct_query(query).split():
         variants = [w]
         if w.startswith("وال") and len(w) > 5:
@@ -556,20 +573,46 @@ _DEF_PREFIXES = ("ماهو", "ماهي", "ما هو", "ما هي", "ايش هو"
                  "وش يعني", "ايش يعني", "يعني ايش", "يعني وش", "شنو", "شو هو", "عرف", "تعريف", "معنى")
 
 def canonical_query(query):
-    """«ماهو X» = «تعريف X» = «ايش هو X» = «وش يعني X»: صيغة واحدة للبحث والكاش فلا تختلف النتيجة بالصياغة."""
+    """صيغة واحدة لأي مادة: «ماهو X»=«تعريف X»=«ايش هو X»=«وش يعني X»=«X وشو»=«X؟» (مصطلح وحده)،
+    و«الثابت حق الجذب كم»=«قيمة الثابت الجذب». فهم نية عام لا يعتمد على أسئلة بعينها."""
     q = norm(query)
-    _weak_exact = {"المغلق": "تعريف النظام المغلق", "مغلق": "تعريف النظام المغلق",
-                   "المعزول": "تعريف النظام المعزول", "معزول": "تعريف النظام المعزول",
-                   "النضام المقفل وشو": "تعريف النظام المغلق", "النظام المقفل وشو": "تعريف النظام المغلق"}
-    if q in _weak_exact:
-        return _weak_exact[q]
+    q = re.sub(r"\s+(وشو|شنو|ايش|وش|شو)$", "", q).strip()
+    wants_value = bool(re.search(r"(^|\s)(كم|قد ايش|قيمته|قيمتها|مقداره|مقدارها)(\s|$)", q))
+    q = re.sub(r"(^|\s)(حق|حقت|بتاع)(\s|$)", " ", q)
+    q = re.sub(r"(^|\s)(كم|قد ايش)(\s|$)", " ", q)
+    q = re.sub(r"\s+", " ", q).strip()
     for pre in sorted(_DEF_PREFIXES, key=len, reverse=True):
         pn = norm(pre)
         if q == pn:
             return q
         if q.startswith(pn + " "):
-            return "تعريف " + q[len(pn) + 1:]
+            q = "تعريف " + q[len(pn) + 1:]
+            break
+    else:
+        content = [w for w in q.split() if w not in _STOP and len(w) >= 3]
+        # مصطلح وحده أو مصطلحان بلا فعل طلب = طلب تعريف (أي مادة)
+        if not wants_value and 1 <= len(content) <= 2 and len(q.split()) <= 3 and not any(
+                k in q for k in ("قانون", "قارن", "احسب", "جدول", "اختبر", "لخص", "مثال")):
+            q = "تعريف " + q
+    if wants_value and "قيمه" not in q and "قيمة" not in q:
+        q = (q + " قيمة").strip()
     return q
+
+def parse_intent(query):
+    """نية الطالب عموماً لأي مادة/صياغة ضعيفة: نوع الطلب + هل يريد قيمة/وحدة/رمزاً/نص قانون."""
+    q = norm(query)
+    kind = classify_request(query)
+    return {
+        "kind": kind,
+        "wants_value": bool(re.search(r"(كم|قيمه|قيمة|مقدار|ثابت|يساوي كم)", q)),
+        "wants_unit": bool(re.search(r"(وحده|وحدة|وحدته|وحدتها)", q)) or kind == "قانون",
+        "wants_symbol": bool(re.search(r"(رمز|رمزه|رمزها|يرمز)", q)),
+        "is_law": kind == "قانون" or "قانون" in q,
+        "is_def": kind == "تعريف",
+        "is_compare": kind == "مقارنة",
+        "yes_no": bool(re.search(r"(ولا لا|او لا|يضيع|يختفي|ينقص|يتغير|يبقى|يظل)", q)),
+        "descriptive": bool(re.search(r"(اللي|الي|الذي|ما يطلع|ما يدخل|وش اسمه|ايش اسمه|اسمه ايش)", q)),
+    }
 
 def classify_request(query):
     """تصنيف محلي فوري لنوع طلب الطالب (بدون موديل) يُمرَّر للتعليمات فلا يضيع الموديل وقتاً في التخمين."""
@@ -644,6 +687,15 @@ def clean_history(history):
 def _ctx_block(query, history=""):
     kind = classify_request(query)
     out = f"نوع الطلب (مصنّف محلياً): {kind}. أجب بالشكل المناسب لهذا النوع مباشرة.\n"
+    _it = parse_intent(query)
+    _needs = [n for n, k in (("القيمة الرقمية", "wants_value"), ("وحدة القياس", "wants_unit"),
+                             ("الرمز", "wants_symbol"), ("نص القانون بالكلمات ثم رموزه", "is_law")) if _it[k]]
+    if _needs:
+        out += "الطالب يطلب صراحة/ضمناً: " + "، ".join(_needs) + "؛ لا تكتفِ بالتعريف العام دونها إن وُجدت في الكتاب.\n"
+    if _it["descriptive"]:
+        out += "سؤال الطالب وصفي بلا اسم المصطلح؛ استنتج المصطلح المقصود من وصفه ومن صفحات الكتاب، واذكر اسمه كما في الكتاب ثم عرّفه.\n"
+    if _it["yes_no"]:
+        out += "سؤال الطالب نعم/لا عن ثبات شيء أو تغيره؛ ابدأ بالحكم الصريح (يبقى ثابتاً/لا يتغير أو يتغير) ثم الشرط والنص من الكتاب.\n"
     fixed = correct_query(query)
     if fixed and fixed != norm(query):
         out += f"صياغة السؤال بعد تصحيح إملائي محلي (للفهم والبحث فقط): {fixed}\n"
@@ -685,6 +737,46 @@ def query_tokens(q: str):
     return out
 
 
+def _edit_dist(a, b, cap=2):
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        if min(cur) > cap:
+            return cap + 1
+        prev = cur
+    return prev[-1]
+
+def fuzzy_correct_with_book(query, idx):
+    """تصحيح إملائي عام من مفردات الكتاب نفسه (أي مادة): كلمة الطالب غير الموجودة بالكتاب
+    تُقرَّب لأقرب كلمة كتاب متكررة بمسافة تحرير صغيرة، فلا حاجة لقوائم أخطاء خاصة بدرس."""
+    try:
+        vocab = idx.vocab()
+    except Exception:
+        return query
+    if not vocab:
+        return query
+    by_first = {}
+    for w, c in vocab.items():
+        if c >= 1 and len(w) >= 4:
+            by_first.setdefault(w[:1], []).append((w, c))
+    out = []
+    for w in norm(query).split():
+        base = w[2:] if w.startswith("ال") and len(w) > 5 else w
+        if len(base) < 4 or base in vocab or w in vocab or base in _STOP:
+            out.append(w); continue
+        cap = 1 if len(base) < 7 else 2
+        best = None
+        for cand, freq in by_first.get(base[:1], []):
+            d = _edit_dist(base, cand, cap)
+            if d <= cap and (best is None or d < best[0] or (d == best[0] and freq > best[2])):
+                best = (d, cand, freq)
+        out.append(best[1] if best else w)
+    return " ".join(out)
+
 # ═════════════════════════ الفهرس (نص الكتاب + OCR للممسوح) ═════════════════════════
 class DocIndex:
     def __init__(self, norm_pages, lens, scanned, ocr_done):
@@ -699,6 +791,19 @@ class DocIndex:
             self._comp = [p.replace(" ", "") for p in self.norm]
             self._comp_ver = ver
         return self._comp
+
+    def vocab(self):
+        if getattr(self, "_vocab", None) is None:
+            from collections import Counter
+            c = Counter()
+            for p in self.norm:
+                for w in p.split():
+                    if len(w) >= 3:
+                        c[w] += 1
+                        if w.startswith("ال") and len(w) > 5:
+                            c[w[2:]] += 1   # صورة بلا «ال» للتصحيح الإملائي العام
+            self._vocab = c
+        return self._vocab
 
     def pending(self):
         return sorted(self.scanned - self.ocr_done)
@@ -1180,45 +1285,50 @@ def locate_rects(page, exact_text, query=""):
 
 
 
-_CANONICAL_HIGHLIGHTS = [
-    ("المغلق", "ويسمى النظام الذي لا يكتسب كتلة ولا يفقدها بالنظام المغلق"),
-    ("المعزول", "يوصف النظام المغلق بأنه نظام معزول عندما تكون محصلة القوى الخارجية عليه تساوي صفرًا"),
-    ("ثابت الجذب", "ثابت الجذب الكوني هو ثابت التناسب في قانون الجذب الكوني وقيمته تساوي ستة فاصلة سبعة وستون في عشرة أس سالب أحد عشر"),
-    ("كبلر الثالث", "ينص القانون الثالث لكبلر على أن مربع النسبة بين الزمنين الدوريين لأي كوكبين يساوي مكعب النسبة بين بعديهما عن الشمس"),
-    ("حفظ الزخم", "ينص قانون حفظ الزخم على أن زخم أي نظام مغلق ومعزول لا يتغير"),
-]
+_HL_BAD_START = {norm(w) for w in ("مع", "وعكسيا", "أما", "و", "ثم", "أو", "لكن", "عدم", "وثبات", "وتثبات", "في", "من", "إلى", "على")}
+_HL_BAD_END = {norm(w) for w in ("هو", "هي", "أما", "أن", "إن", "إلى", "في", "من", "على", "و", "ثم", "أو", "يسمى", "يطلق")}
 
-def _canonical_highlight(query, pages_words):
-    """جملة كتاب قياسية فقط إن ثبت وجود أغلب كلماتها في صفحة مرشحة فعلاً؛
-    تمنع الاقتباس المبتور/المشوه وتعيد التحديد لجملة الإجابة وحدها."""
-    qn = norm(query)
-    # المقارنة: أبرز جملة المغلق، والإجابة النصية تحمل التعريفين
-    keys = []
-    if "المغلق" in qn and "المعزول" in qn:
-        keys = ["المغلق"]
-    elif "ثابت الجذب" in qn or "الثابت حق الجذب" in qn:
-        keys = ["ثابت الجذب"]
-    elif "كبلر" in qn and ("الثالث" in qn or "الكواكب" in qn):
-        keys = ["كبلر الثالث"]
-    elif "حفظ الزخم" in qn or "الزخم يضيع" in qn:
-        keys = ["حفظ الزخم"]
-    elif "المعزول" in qn:
-        keys = ["المعزول"]
-    elif "المغلق" in qn or "المقفل" in qn:
-        keys = ["المغلق"]
-    for key, phrase in _CANONICAL_HIGHLIGHTS:
-        if key not in keys:
+def _highlight_bad(hl, page_vocab=None, subject_tokens=None):
+    """اقتباس مبتور/مشوه عموماً لأي مادة: قصير، يبدأ/ينتهي بأداة ربط، كلماته غائبة عن
+    صفحات الكتاب (تشوه/انعكاس)، أو لا يحمل أي كلمة مميزة من موضوع السؤال."""
+    words = (hl or "").split()
+    if len(words) < 5:
+        return True
+    nw = [norm(w) for w in words]
+    if nw[0] in _HL_BAD_START or nw[-1] in _HL_BAD_END:
+        return True
+    if page_vocab:
+        content = [w for w in nw if len(w) >= 3 and w not in _COMMON]
+        if content:
+            absent = sum(1 for w in content if w not in page_vocab and w[::-1] not in page_vocab
+                         and not any(w in v or v in w for v in page_vocab if abs(len(v)-len(w)) <= 2))
+            if absent / len(content) > 0.45:
+                return True
+    if subject_tokens:
+        subj = [t for t in subject_tokens if len(t) >= 3 and t not in _COMMON]
+        if subj and not any(any(t in w or w in t for w in nw) for t in subj):
+            return True
+    return False
+
+def _derive_best_highlight(doc, page_indices, query):
+    """اشتقاق جملة التحديد من صفحات الكتاب نفسها (أي مادة): جرّب كل صفحة مرشحة،
+    واختر الجملة الأعلى تغطية لموضوع السؤال والتي يُرسم حولها إطار ضيق فعلاً."""
+    best = None
+    for pi in page_indices:
+        derived = _derive_highlight(doc[pi], query)
+        if not derived or _highlight_bad(derived):
             continue
-        distinctive = [w for w in norm(phrase).split() if len(w) >= 3 and w not in _COMMON]
-        for words in pages_words:
-            forms = set()
-            for w in words:
-                forms |= _word_forms(w)
-            hits = sum(1 for w in distinctive if w in forms or w[::-1] in forms)
-            if distinctive and hits >= max(4, int(len(distinctive) * 0.75 + 0.999)):
-                return phrase
-    return ""
-
+        rr = locate_rects(doc[pi], derived, query)
+        if not rr:
+            continue
+        qt = [t for t in query_tokens(query) if len(t) >= 3 and t not in _COMMON]
+        dn = norm(derived)
+        hits = sum(1 for t in set(qt) if t in dn)
+        markers = any(norm(m) in dn for m in ("يسمى", "يطلق", "يعرف", "ينص", "تنص", "يوصف", "هو", "هي", "عبارة"))
+        score = hits * 10 + (5 if markers else 0) - abs(len(derived.split()) - 12) * 0.3
+        if best is None or score > best[0]:
+            best = (score, pi, derived, rr)
+    return best[1:] if best else (None, "", [])
 
 def _derive_highlight(page, query):
     """جملة التحديد من الصفحة نفسها لا من ذاكرة الموديل: نافذة كلمات متجاورة بترتيب
@@ -1236,7 +1346,7 @@ def _derive_highlight(page, query):
     raw_nw = [norm(w).replace(" ", "") for w in words]
     reversed_page = sum(1 for f in raw_nw for t in qt if t in f[::-1] and t not in f) > \
         sum(1 for f in raw_nw for t in qt if t in f)
-    markers = {norm(m) for m in ("يسمى", "ويسمى", "يوصف", "ينص", "وينص", "هو", "هي")}
+    markers = {norm(m) for m in ("يسمى", "ويسمى", "تسمى", "يطلق", "يعرف", "تعرف", "يوصف", "ينص", "وينص", "تنص", "هو", "هي", "عبارة", "يقصد")}
     best = None
     for i in range(len(words)):
         hits, seen = 0, set()
@@ -1252,13 +1362,27 @@ def _derive_highlight(page, query):
                 score += 9
             if len(seg) < 7:
                 score -= 6          # عنوان قصير لا جملة تعريف
+            # لا تمتد لجملة مجاورة: عاقب الكلمات قبل أول كلمة مميزة/علامة، وعبور نقطة نهاية جملة
+            _first = next((k for k in range(i, j + 1)
+                           if norm(words[k]) in markers or norm(words[k])[::-1] in markers
+                           or any(len(f) >= 3 and (t in f or f in t) for t in qt for f in nw[k])), j)
+            score -= 2.2 * (_first - i)
+            if any(any(ch in words[k] for ch in ".؟؛") for k in range(i, j)):
+                score -= 12
+            if norm(seg[0]) in markers or any(len(f) >= 3 and (t in f or f in t) for t in qt for f in nw[i]):
+                score += 4          # تبدأ بالمصطلح/علامة التعريف نفسه
             if best is None or score > best[0]:
                 best = (score, " ".join(seg), hits, i, j)
-    if not best or best[2] < max(1, len(set(qt)) - 1):
+    if not best or best[2] < max(1, min(2, len(set(qt)) // 2)):   # سؤال وصفي: كلمتان مميزتان تكفيان مع علامة تعريف
         return ""
     out = " ".join(w[::-1] for w in best[1].split()) if reversed_page else best[1]
     ws = out.split()
-    strong = {norm(m) for m in ("يسمى", "ويسمى", "يوصف", "ينص", "وينص")}
+    # قصّ أي مقدمة من جملة مجاورة قبل أول كلمة مميزة من السؤال (إن بقيت جملة كاملة بعدها)
+    for _i, _w in enumerate(ws):
+        if _i >= 3 and len(ws) - _i >= 6 and any(t in norm(_w) or norm(_w) in t for t in qt if len(t) >= 3):
+            ws = ws[_i:]
+            break
+    strong = {norm(m) for m in ("يسمى", "ويسمى", "تسمى", "يطلق", "يعرف", "يوصف", "ينص", "وينص", "تنص")}
     for i, w in enumerate(ws):
         if norm(w) in strong and len(ws) - i >= 4:
             ws = ws[i:]
@@ -1570,11 +1694,13 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "ثم صنّف طلبه داخلياً إلى نوع واحد: تعريف، قانون، مسألة حسابية، مقارنة، جدول قوانين، سؤال اختبار، تلخيص، أو شرح مثال، "
         "وأجب بالشكل المناسب لنوعه كما في القواعد التالية. افهمها وهي طايرة كما في الأمثلة التالية "
         "(الأمثلة لطريقة الفهم فقط، لا تنقل أي معلومة منها؛ مصدر المعلومة هو الكتاب المرفق وحده):\n"
-        "«ايش هو قانون حفظ الكتله» = مصطلح غير موجود بهذا الاسم في الكتاب: ابدأ صراحة بأن (قانون حفظ الكتلة) غير موجود بهذا الاسم/بنص صريح في الكتاب، ثم اشرح المعنى المقصود نفسه (مجموع الكتل قبل التفاعل أو التصادم يساوي مجموعه بعده؛ الكتلة لا تُفقد ولا تُكتسب) مستنداً لأقرب نص بالكتاب (النظام المغلق لا يكتسب كتلة ولا يفقدها، صفحة 75) دون ادعاء أن الكتاب يسميه قانون حفظ الكتلة، ولا تكتفِ بتعريف النظام المغلق وحده.\n"
-        "«عطني قانون الزخن» = قانون الزخم: الاسم والقانون بالرموز كما في الكتاب ووحدة القياس ورقم الصفحة.\n"
-        "«ماهو X» و«تعريف X» و«ايش هو X» و«وش يعني X» كلها طلب تعريف واحد لنفس المصطلح؛ لا تختلف إجابتك باختلاف الصياغة. مثال: «ماهو ثابت الجذب الكوني» = تعريفه وقيمته ووحدته من صفحة قانون الجذب الكوني العام (الثابت G)، لا تقل غير موجود.\n"
-        "«سياره كتلتها 1000 وسرعتها 20 كم زخمها» = مسألة: معطيات وقانون وخطوات وناتج بوحدته.\n"
-        "«وش الفرق بين الدفع والزخم» = مقارنة في جدول نصي من الكتاب فقط.\n"
+        "أي مادة (فيزياء/أحياء/كيمياء/رياضيات/غيرها) وأي صياغة: طبّق نفس الفهم، لا تعتمد على أمثلة بعينها.\n"
+        "«ايش هو قانون حفظ الكتله» وأمثاله في أي مادة = اسم قد لا يوجد بهذا اللفظ في الكتاب: ابدأ صراحة بأن الاسم غير موجود بهذا الاسم/بنص صريح، ثم اشرح المعنى المقصود نفسه مستنداً لأقرب نص بالكتاب دون ادعاء أن الكتاب يسميه بهذا الاسم، ولا تكتفِ بتعريف مصطلح قريب وحده.\n"
+        "«عطني قانون الزخن»/«قانون التمثيل الضويي» = قانون المصطلح المقصود رغم الخطأ الإملائي: الاسم ونص القانون بالكلمات والقانون بالرموز كما في الكتاب ووحدة القياس ورقم الصفحة.\n"
+        "«ماهو X» و«تعريف X» و«ايش هو X» و«وش يعني X» و«X وشو» و«X؟» كلها طلب تعريف واحد لنفس المصطلح في أي مادة؛ لا تختلف إجابتك باختلاف الصياغة، وإذا كان X ثابتاً/كمية لها قيمة ورمز ووحدة فاذكرها مع التعريف.\n"
+        "«الثابت حق كذا كم»/«العضيه اللي تصنع الطاقه وش اسمها» = سؤال وصفي/عامي: استنتج المصطلح من الوصف وصفحات الكتاب، واذكر اسمه كما في الكتاب وقيمته/تعريفه.\n"
+        "«الزخم يضيع ولا لا» وأمثاله = سؤال نعم/لا عن الثبات: ابدأ بالحكم الصريح ثم الشرط ونص الكتاب.\n"
+        "مسألة بأرقام بأي مادة = معطيات وقانون وخطوات وناتج بوحدته. «وش الفرق بين X وY» = مقارنة في جدول نصي من الكتاب فقط.\n"
         "«جدول قوانين الفصل ذا» = جدول بالأعمدة الأربعة: اسم القانون، القانون بالرموز، وحدة القياس، رقم الصفحة.\n"
         "«اختبرني بالطاقه» = سؤال اختبار نسخ ولصق مع خياراته أ) ب) ج) د) داخل كتلة واحدة.\n"
         "«والمثال؟» أو «كمل» أو «ذي ليش؟» = تابع لآخر سؤال وجواب في السياق: اشرح مثال ذلك الدرس أو سببه من الكتاب.\n"
@@ -1596,13 +1722,13 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "كل خيار في سطر مستقل مرقماً بأ) ب) ج) د)، ولا تكتب الإجابة الصحيحة داخل الكتلة نفسها إلا إذا طلبها الطالب صراحة. "
         "التلخيص: نقاط قصيرة مرتبة من الكتاب فقط دون أي معلومة من خارجه. "
         "شرح المثال: اشرح مثال الكتاب نفسه خطوة خطوة بنفس أرقامه، ولا تخترع مثالاً جديداً بأرقام من عندك. "
-        "وفي كل الأنواع ابدأ بالجواب المباشر الدقيق قبل الشرح. تنبيهات دقة إلزامية: النظام المغلق تعريفه الكتلة فقط (لا يكتسب كتلة ولا يفقدها) ولا تخلطه بالنظام المعزول (محصلة القوى الخارجية صفر)؛ وثابت الجذب الكوني اذكر رمزه G وقيمته ووحدته كما في الكتاب لا تعريفاً عاماً؛ وأي قانون اكتب نصه بالكلمات أولاً (ينص... على أن...) ثم القانون بالرموز ثم الوحدة ثم الصفحة، ولا تكتفِ بالمعادلة وحدها.\n"
+        "وفي كل الأنواع ابدأ بالجواب المباشر الدقيق قبل الشرح. تنبيهات دقة عامة لأي مادة: لا تخلط بين مصطلحين متقاربين في جواب واحد (عرّف المطلوب وحده كما في الكتاب، والمقارنة وحدها تذكر الطرفين)؛ وأي ثابت/كمية اذكر رمزها وقيمتها ووحدتها كما في الكتاب لا تعريفاً عاماً؛ وأي قانون اكتب نصه بالكلمات أولاً (ينص... على أن...) ثم القانون بالرموز ثم الوحدة ثم الصفحة، ولا تكتفِ بالمعادلة وحدها.\n"
         "4) التزم بنص الكتاب ومصطلحاته العلمية عند الاقتباس، واجعل EXACT_TEXT جملة عربية منسوخة حرفياً من الكتاب كما هي، لا معادلة ولا LaTeX أبداً (المعادلة تظهر في الإجابة فقط بصيغة $$...$$)، "
         "بدون إعادة صياغة أو تغيير أي كلمة أو رقم أو رمز فيه.\n"
         "5) إذا كان طلب الطالب غامضاً جداً بحيث لا يمكن فهم مقصوده ولا تصنيفه (كلمة واحدة مبهمة أو طلب ناقص لا يحدد موضوعاً)، "
         "فلا تخمّن ولا تخترع صفحة؛ اسأله سؤال توضيح واحداً قصيراً فقط يعرض عليه خيارين واضحين إن أمكن، "
         "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً. أما إذا أمكن فهم المقصود ولو بصياغة عامية فأجب مباشرة دون سؤال توضيح.\n"
-        "6) قبل الحكم بعدم الوجود ابحث بكل مرادفات المصطلح وصيغه (ثابت الجذب الكوني/ثابت الجاذبية/G/قانون الجذب العام) وفي كل الصفحات المرفقة؛ إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة والتحديد ولا تقل غير موجود. إذا سأل الطالب عن مصطلح أو قانون أو اسم غير موجود بنص صريح بهذا الاسم في الصفحات المرفقة، لكن معناه أو أقرب نص له موجود فيها: "
+        "6) قبل الحكم بعدم الوجود ابحث بكل مرادفات المصطلح وصيغه ورمزه ووصفه في كل الصفحات المرفقة؛ إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة والتحديد ولا تقل غير موجود. إذا سأل الطالب عن مصطلح أو قانون أو اسم غير موجود بنص صريح بهذا الاسم في الصفحات المرفقة، لكن معناه أو أقرب نص له موجود فيها: "
         "ابدأ أول سطر صراحة بأن هذا الاسم غير موجود بنص صريح في الكتاب (اذكر الاسم كما سأل عنه الطالب)، ثم اشرح المعنى المقصود نفسه بوضوح "
         "مستنداً إلى أقرب نص في الكتاب مع رقم صفحته المطبوع، دون ادعاء أن الكتاب يسميه بهذا الاسم، ودون الاكتفاء بتعريف مصطلح آخر قريب؛ "
         "فالطالب يريد معنى ما سأل عنه لا تعريف غيره. وفي هذه الحالة اجعل PAGE وPRINTED_PAGE لصفحة أقرب نص، وEXACT_TEXT جملته الحرفية. "
@@ -1613,8 +1739,7 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "8) قبل الإرسال تحقق صامتاً من ثلاثة أشياء وأصلح أي خلل: (أ) جوابك عن المصطلح الذي سأل عنه الطالب نفسه لا عن مصطلح قريب منه، ولا تخلط بين مصطلحين في جواب واحد؛ "
         "(ب) EXACT_TEXT جملة واحدة فقط من الكتاب تحتوي الإجابة نفسها، لا فقرة ولا جملة مجاورة؛ (ج) رقم الصفحة هو صفحة تلك الجملة نفسها. إذا لم تستطع التحقق فلا تخمّن: قل صراحة ما لم تجده.\n"
         "9) راجع إجابتك وEXACT_TEXT إملائياً كلمة كلمة قبل الإرسال: لا تشكيل مخترع ولا حروف زائدة ولا كلمات مشوهة؛ "
-        "اكتب أسماء القوانين والمصطلحات كما في الكتاب تماماً (مثال صحيح: ينص القانون الأول لكبلر على أن الكواكب تتحرك في مدارات إهليليجية، "
-        "وتكون الشمس في إحدى البؤرتين — لا تكتب ينوّص ولا تجتمع الشمس ولا بؤرتي، ولا زخواص بدل زخم، واكتب ما هو بمسافة لا ماهو). EXACT_TEXT منسوخ حرفياً دون أي تغيير.\n"
+        "اكتب أسماء القوانين والمصطلحات كما في الكتاب تماماً دون تشويه أي كلمة، واكتب ما هو بمسافة لا ماهو. EXACT_TEXT منسوخ حرفياً دون أي تغيير.\n"
         "10) القانون بالرموز يُكتب بصيغة LaTeX بين $$...$$ في سطر مستقل، بنفس شكل الكتاب تماماً: كسور فوق وتحت بـ\\frac، "
         "أسس علوية صغيرة بـ^، ورموز سفلية صغيرة بـ_، مثال: $$\\left(\\frac{T_A}{T_B}\\right)^2=\\left(\\frac{r_A}{r_B}\\right)^3$$ "
         "ولا تكتب القانون أبداً بسطر واحد بعلامات ^ أو / خارج LaTeX مثل (TA/TB)^2. في جدول القوانين ضع القانون داخل الخلية بصيغة $...$ بنفس الطريقة. "
@@ -1954,6 +2079,7 @@ def answer_question(path, key, query, history=""):
     followup = bool(hist) and (len(norm(query).split()) <= 4 or is_followup_ref(query))
     search_query = (hist[-300:] + " " + query) if followup else query
     search_query = correct_query(canonical_query(search_query))   # ماهو=تعريف + تصحيح إملائي قبل البحث
+    search_query = fuzzy_correct_with_book(search_query, idx)     # + تصحيح من مفردات الكتاب نفسه (أي مادة)
     if not small:
         ensure_ocr(path, key, idx, wait=0)   # OCR بالخلفية فقط: لا انتظار تجهيز عند كل سؤال
     pct = 100 if small else idx.pct()
@@ -2046,32 +2172,39 @@ def answer_question(path, key, query, history=""):
         answer, page_idx, printed, boxes, highlight = parse_reply(raw, used)
         # تحقق جودة صارم: أي خلل (غير موجود/خلط مصطلحين/ثابت بلا قيمة/قانون بلا نص/اقتباس مبتور) = إعادة محاولة بتصحيح صريح
         def _issues(ans, pi, hl):
-            qn, an = norm(search_query), norm(ans)
+            """بوابة جودة عامة لأي مادة: اكتمال بحسب نية الطالب، لا فحوص خاصة بدرس."""
+            qn, an = norm(search_query + " " + query), norm(ans)
+            it = parse_intent(query + " " + search_query)
             iss = []
             if pi is None and ("غير موجود" in ans or "من خارج الكتاب" in ans):
-                iss.append("قلت غير موجود؛ ابحث بكل المرادفات في كل الصفحات المرفقة، فالمعنى موجود غالباً بصياغة الكتاب (مثال: قانون حفظ الزخم نصه ينص قانون حفظ الزخم على أن زخم أي نظام مغلق ومعزول لا يتغير) وأجب منه مع الصفحة والتحديد")
-            if "المغلق" in qn and "المعزول" not in qn and "محصله القوى" in an:
-                iss.append("خلطت النظام المغلق بالمعزول؛ المغلق تعريفه الكتلة فقط: لا يكتسب كتلة ولا يفقدها، احذف محصلة القوى")
-            if "المعزول" in qn and "لا يكتسب كتله" in an:
-                iss.append("خلطت النظام المعزول بالمغلق؛ المعزول محصلة القوى الخارجية عليه تساوي صفرًا")
-            if "ثابت الجذب" in qn and pi is not None and not (re.search(r"\d", ans) and "G" in ans and ("وحد" in an or "N" in ans)):
-                iss.append("ثابت الجذب الكوني ناقص؛ اذكر رمزه G وقيمته الرقمية ووحدته كما في الكتاب وصفحة رقم")
-            if "قانون" in qn and pi is not None:
-                _words = re.findall(r"[\u0621-\u064A]{2,}", re.sub(r"\$\$.*?\$\$", "", ans, flags=re.S))
-                if len(_words) < 12 or "ينص" not in an:
-                    iss.append("القانون ناقص؛ اكتب نص القانون بالكلمات أولاً (ينص... على أن...) ثم القانون بالرموز ثم وحدة القياس ثم صفحة رقم")
-            _hlw = (hl or "").split()
-            _hln = norm(hl or "")
-            if pi is not None and (len(_hlw) < 6 or norm(_hlw[0]) in {norm(w) for w in ("مع", "وعكسياً", "أما", "و", "عدم", "وثبات", "وتثبات")} or norm(_hlw[-1]) in {norm(w) for w in ("هو", "هي", "أما")} or any(x in _hln for x in ("استكتاب", "افـقاد", "إفقاد", "ماظن", "قلغم", "لوزعم"))):
-                iss.append("EXACT_TEXT مبتور أو مشوه أو جزء من جملة مجاورة؛ انسخ جملة الإجابة كاملة وحدها من أولها لآخرها")
-            if pi is not None and "المغلق" in qn and "المعزول" not in qn and not ("لا يكتسب" in an and "يفقدها" in an):
-                iss.append("تعريف النظام المغلق ناقص؛ اذكر لا يكتسب كتلة ولا يفقدها")
-            if pi is not None and "المعزول" in qn and "المغلق" not in qn and not ("محصله القوى" in an and "صفر" in an):
-                iss.append("تعريف النظام المعزول ناقص؛ اذكر محصلة القوى الخارجية تساوي صفرًا")
-            if pi is not None and "المغلق" in qn and "المعزول" in qn and not ("لا يكتسب" in an and "محصله القوى" in an):
-                iss.append("المقارنة ناقصة؛ اذكر تعريف المغلق بالكتلة وتعريف المعزول بمحصلة القوى")
-            if pi is not None and ("حفظ الزخم" in qn or "الزخم يضيع" in qn) and not ("مغلق" in an and "معزول" in an and "لا يتغير" in an):
-                iss.append("حفظ الزخم ناقص؛ اذكر أن زخم النظام المغلق والمعزول لا يتغير")
+                iss.append("قلت غير موجود؛ ابحث بكل مرادفات المصطلح وصيغه في كل الصفحات المرفقة، فالمعنى موجود غالباً بصياغة الكتاب، وأجب منه مع الصفحة والتحديد")
+            _arabic_words = re.findall(r"[\u0621-\u064A]{2,}", re.sub(r"\$\$.*?\$\$", "", ans, flags=re.S))
+            if pi is not None and len(_arabic_words) < 8:
+                iss.append("الإجابة ناقصة/قصيرة جداً؛ أكملها من الكتاب بجملة مباشرة وشرح قصير")
+            _num_words = ("واحد", "اثنان", "ثلاثة", "اربعة", "أربعة", "خمسة", "ستة", "سته", "سبعة", "ثمانية", "تسعة", "عشرة", "مئة", "الف", "ألف")
+            if pi is not None and it["wants_value"] and not (re.search(r"\d", ans) or any(w in an for w in _num_words)):
+                iss.append("الطالب يطلب قيمة/مقداراً وإجابتك بلا قيمة؛ اذكر القيمة كما في الكتاب (رقماً أو كلمات) مع رمزها إن وُجد")
+            if pi is not None and it["wants_unit"] and not ("وحده" in an or "وحدة" in ans or "لا توجد وحده" in an
+                                                            or re.search(r"(N|J|W|kg|m/s|Pa|Hz|mol|V|A|Ω)", ans)):
+                iss.append("وحدة القياس ناقصة؛ اذكر وحدة القياس كما في الكتاب، أو اكتب: وحدة القياس: لا توجد وحدة إن لم توجد")
+            if pi is not None and it["is_law"]:
+                if len(_arabic_words) < 12 or not any(k in an for k in ("ينص", "تنص", "على ان", "يساوي", "يتناسب", "علاقه")):
+                    iss.append("القانون ناقص؛ اكتب نص القانون بالكلمات أولاً كما في الكتاب ثم القانون بالرموز ثم وحدة القياس ثم صفحة رقم")
+                _page_text = doc[pi].get_text("text") if pi is not None else ""
+                if "=" in _page_text and "$$" not in ans and "$" not in ans:
+                    iss.append("القانون بالرموز ناقص؛ اكتبه بصيغة LaTeX بين $$...$$ بنفس شكل الكتاب")
+            if pi is not None and it["is_compare"]:
+                _sides = [t for t in query_tokens(search_query) if len(t) >= 3]
+                _missing = [t for t in _sides if t not in an]
+                if len(_missing) >= max(1, len(_sides) // 2):
+                    iss.append("المقارنة ناقصة؛ اذكر تعريف كل طرف ووجوه الفرق بينهما من الكتاب")
+            if pi is not None and it["yes_no"] and not any(k in an for k in ("لا يتغير", "ثابت", "محفوظ", "يبقى", "يتغير", "نعم", "لا يضيع")):
+                iss.append("سؤال نعم/لا؛ ابدأ بحكم صريح عن الثبات/التغير ثم الشرط والنص من الكتاب")
+            _vocab = set()
+            for _pi in used:
+                _vocab.update(norm(doc[_pi].get_text("text")).split())
+            if pi is not None and _highlight_bad(hl, _vocab, query_tokens(search_query)):
+                iss.append("EXACT_TEXT مبتور أو مشوه أو جزء من جملة مجاورة؛ انسخ جملة الإجابة كاملة وحدها من أولها لآخرها حرفياً من الكتاب")
             return iss
         _iss = _issues(answer, page_idx, highlight)
         if _iss:
@@ -2088,7 +2221,7 @@ def answer_question(path, key, query, history=""):
                     raw2, provider2, used2, dims2 = attempt(expanded,
                         "\nإعادة محاولة بعد فحص جودة فاشل، أصلح كل ما يلي ولا تكرر الخطأ: " + "؛ ".join(_iss) + ". "
                         "ابحث في كل الصفحات المرفقة وبكل مرادفات المصطلح وصيغه "
-                        "(ماهو/تعريف/ايش هو/وش يعني طلب واحد، وثابت الجذب الكوني = ثابت الجاذبية = G في قانون الجذب الكوني العام). "
+                        "(ماهو/تعريف/ايش هو/وش يعني/المصطلح وحده طلب واحد، والسؤال الوصفي بلا اسم يعني استنتاج المصطلح من الوصف). "
                         "إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة وEXACT_TEXT عربي حرفي كامل، "
                         "ولا تقل غير موجود إلا إذا غاب المعنى نفسه عن كل الصفحات فعلاً.\n")
                     a2, pi2, pr2, b2, h2 = parse_reply(raw2, used2)
@@ -2098,11 +2231,10 @@ def answer_question(path, key, query, history=""):
                 except AIUnavailable:
                     pass
         rects = []
-        # جملة قياسية مثبتة في صفحة مرشحة تغلب اقتباس الموديل المبتور/المشوه
-        _pages_words = [[w[4] for w in (_word_seqs(doc[pi])[0] if _word_seqs(doc[pi]) else [])] for pi in used]
-        _canon = _canonical_highlight(search_query + " " + query, _pages_words)
-        if _canon:
-            highlight = _canon
+        _page_vocab = set()
+        for _pi in used:
+            _page_vocab.update(norm(doc[_pi].get_text("text")).split())
+        _subj = query_tokens(search_query + " " + local_terms)
         # نص التحديد: الاقتباس العربي، وإن غاب/كان معادلة فأول جملة عربية من الإجابة
         locate_text = highlight
         if not locate_text and page_idx is not None:
@@ -2125,17 +2257,12 @@ def answer_question(path, key, query, history=""):
                 _t, _rr = local_snippet(doc[page_idx], _ht, span=2)
                 if len(_ht) >= 3 and sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= max(3, int(len(_ht) * 0.6 + 0.999)):
                     rects = _rr
-        # اقتباس الموديل قصير/مشوه أو بلا تحديد: اشتق جملة التحديد من الصفحة نفسها
-        _hlw = (highlight or "").split()
-        _hl_bad = (len(_hlw) < 6 or norm(_hlw[0]) in {norm(w) for w in ("مع", "وعكسياً", "أما", "و", "عدم", "وثبات", "وتثبات")}
-                   or norm(_hlw[-1]) in {norm(w) for w in ("هو", "هي", "أما")}
-                   or any(x in norm(highlight or "") for x in ("استكتاب", "إفقاد", "ماظن", "قلغم", "لوزعم")))
-        if page_idx is not None and (not rects or _hl_bad):
-            derived = _derive_highlight(doc[page_idx], search_query + " " + local_terms)
-            if derived and derived != locate_text:
-                rr = locate_rects(doc[page_idx], derived, search_query)
-                if rr:
-                    rects, highlight, locate_text = rr, derived, derived
+        # اقتباس الموديل مبتور/مشوه أو بلا تحديد: اشتق جملة التحديد من صفحات الكتاب نفسها (أي مادة)
+        if page_idx is not None and (not rects or _highlight_bad(highlight, _page_vocab, _subj)):
+            _dpi, _derived, _drr = _derive_best_highlight(doc, used, search_query + " " + local_terms)
+            if _drr:
+                page_idx, rects, highlight, locate_text = _dpi, _drr, _derived, _derived
+                printed = None
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z
@@ -2156,15 +2283,12 @@ def answer_question(path, key, query, history=""):
             answer = re.sub(r"\(صفحة\s*\d+\)", f"(صفحة {real_printed})", answer)
             answer = re.sub(r"(صفحة رقم\s*:?\s*" + str(real_printed) + r")\s*\|\s*صفحة رقم\s*:?\s*" + str(real_printed), r"\1", answer)
             printed = real_printed
-        # إكمال حتمي لما ثبت في الصفحة المعروضة: قيمة الثابت ورقم الصفحة
-        _qn2 = norm(search_query + " " + query)
+        # إكمال حتمي عام: وحدة قياس مذكورة صراحة في الصفحة وغائبة عن الإجابة، ورقم الصفحة
         _page_norm = norm(doc[page_idx].get_text("text"))
-        if "ثابت الجذب" in _qn2 and ("سته فاصلة" in _page_norm or "ستة فاصلة" in _page_norm or "6.67" in answer or "6.67" in _page_norm):
-            answer = re.sub(r"\s*\(القيمة ووحدة القياس من خارج الكتاب[^)]*\)", "", answer)
-            if "6.67" not in answer:
-                answer += "\nقيمته: $$G = 6.67 \\times 10^{-11} \\, \\text{N}\\cdot\\text{m}^2/\\text{kg}^2$$\nوحدة القياس: نيوتن·متر²/كيلوغرام²"
-            elif "وحدة القياس" not in answer:
-                answer += "\nوحدة القياس: نيوتن·متر²/كيلوغرام²"
+        if "وحدة القياس" not in answer and "لا توجد وحدة" not in answer:
+            _um = re.search(r"وحدة القياس\s*[:：]?\s*([^\n.،]{2,40})", doc[page_idx].get_text("text"))
+            if _um and parse_intent(query)["wants_unit"]:
+                answer = answer.rstrip() + "\nوحدة القياس: " + _um.group(1).strip()
         _shown_page = printed if printed else page_idx + 1
         if _shown_page and not re.search(r"صفحة رقم\s*:?\s*" + str(_shown_page) + r"\b", answer):
             answer = answer.rstrip() + f"\nصفحة رقم {_shown_page}"

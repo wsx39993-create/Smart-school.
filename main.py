@@ -819,7 +819,7 @@ def _rects_of_matched(page, matched):
         inside = [w for w in all_words if (w[5], w[6]) == key
                   and r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
                   and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) - len(ws) > 2:
+        if len(inside) - len(ws) > max(4, len(ws)):
             return []
         rects.append(r)
     rects.sort(key=lambda r: (r.y0, r.x0))
@@ -827,37 +827,62 @@ def _rects_of_matched(page, matched):
 
 
 def locate_rects(page, exact_text):
-    """يحدّد جملة الإجابة في طبقة نص PDF بمطابقة تسلسل كلمات متجاور فعلياً (تطبيع عربي، ترتيب RTL)،
-    ويرسم الإطار حول كلمات الجملة وحدها. لا مطابقة دقيقة = لا إطار. الأصفر بالكتاب لا يُمسّ."""
-    nt = [x for x in norm(exact_text).split() if x]
-    m = len(nt)
-    if m < 2:
-        return []
-
-    def exact(a, b):
-        return a == b
-
-    def near(a, b):   # كلمة ملتصقة ببادئة/لاحقة في طبقة النص فقط، لا بديل عن كلمة مختلفة
-        return len(a) >= 4 and len(b) >= 4 and (a in b or b in a) and abs(len(a) - len(b)) <= 2
-
-    need_exact = m if m < 5 else m - 1      # خطأ كلمة واحدة كحد أقصى في الجمل الطويلة
-    best = None                              # (exact_hits, near_hits, matched_words)
+    """يحدّد جملة الإجابة في طبقة نص PDF بمطابقة مرنة لكن موثوقة: تطبيع عربي شامل،
+    تجاهل رصاصات/أرقام، سماح باختلاف كلمة أو كلمتين وبانقسام/التصاق كلمات وبترتيب RTL جزئي،
+    بشرط أغلب كلمات الجملة متجاورة في نفس الأسطر/الفقرة. الإطار حول كلمات الجملة وحدها."""
+    nt=[x for x in norm(exact_text).split() if x and not x.isdigit()]
+    m=len(nt)
+    if m<2: return []
+    def sim(a,b):
+        if a==b: return 2
+        if len(a)>=4 and len(b)>=4 and (a in b or b in a) and abs(len(a)-len(b))<=2: return 1
+        # اختلاف حرف/حرفين (همزة/ة/ى أو استخراج PDF)
+        if len(a)>=4 and abs(len(a)-len(b))<=1:
+            # مسافة تحرير بسيطة بحد 2
+            prev=list(range(len(b)+1))
+            for i,ca in enumerate(a,1):
+                cur=[i]
+                for j,cb in enumerate(b,1):
+                    cur.append(min(prev[j]+1,cur[j-1]+1,prev[j-1]+(ca!=cb)))
+                prev=cur
+            if prev[-1]<=2: return 1
+        return 0
+    need=max(2,int(m*0.7+0.999)) if m>=5 else m-1
+    best=None
     for seq in _word_seqs(page):
-        nw = [norm(w[4]).replace(" ", "") for w in seq]
-        for i in range(len(nw) - m + 1):
-            window = nw[i:i + m]
-            eh = sum(1 for a, b in zip(window, nt) if exact(a, b))
-            if eh < need_exact:
-                continue
-            nh = sum(1 for a, b in zip(window, nt) if exact(a, b) or near(a, b))
-            if nh < m:                       # كل موضع في التسلسل يجب أن يطابق كلمته
-                continue
-            if best is None or (eh, nh) > (best[0], best[1]):
-                best = (eh, nh, seq[i:i + m])
-    if best is None:
-        return []
-    return _rects_of_matched(page, best[2])
-
+        # أسقط الرصاصات والأرقام المفردة من التسلسل
+        seq=[w for w in seq if norm(w[4]).replace(" ","") and not norm(w[4]).replace(" ","").isdigit()]
+        nw=[norm(w[4]).replace(" ","") for w in seq]
+        for length in range(max(2,m-2),m+5):
+            for i in range(len(nw)-length+1):
+                window=nw[i:i+length]
+                # أفضل محاذاة متتابعة (LCS مرن) بين الجملة والنافذة
+                dp=[[0]*(length+1) for _ in range(m+1)]; choice={}
+                for a in range(1,m+1):
+                    for b in range(1,length+1):
+                        v=sim(nt[a-1],window[b-1])
+                        opts=[(dp[a-1][b],0),(dp[a][b-1],1),(dp[a-1][b-1]+v,2 if v else 3)]
+                        dp[a][b],choice[(a,b)]=max(opts)
+                score=dp[m][length]
+                hits=score//2 + (score%2)  # تقريب عدد الكلمات المطابقة/القريبة
+                if hits<need: continue
+                # استرجع الكلمات المطابقة
+                a,b=m,length; matched=[]
+                while a>0 and b>0:
+                    c=choice.get((a,b),0)
+                    if c==2:
+                        matched.append(seq[i+b-1]); a-=1; b-=1
+                    elif c==1: b-=1
+                    else: a-=1
+                matched.reverse()
+                if len(matched)<need: continue
+                if len({(w[5],w[6]) for w in matched})>3: continue
+                # تجاور: فجوات كبيرة داخل النافذة ترفض (كلمات مبعثرة)
+                if length-len(matched)>4: continue
+                cand=(score,len(matched),-abs(length-m),matched)
+                if best is None or cand[:3]>best[:3]: best=cand
+    if best is None: return []
+    return _rects_of_matched(page,best[3])
 
 def _validated_box_rects(page, rects):
     """BOXES من الموديل احتياط أخير فقط، وبعد تحقق صارم: يُقلَّص كل صندوق لكلمات النص داخله فعلاً،
@@ -890,26 +915,26 @@ def _validated_box_rects(page, rects):
         r = fitz.Rect(r) & page_rect
         if r.is_empty or r.width < 4 or r.height < 4:
             continue
-        if r.height > page_rect.height * 0.07 or r.width > page_rect.width * 0.96:
+        if r.height > page_rect.height * 0.12 or r.width > page_rect.width * 0.98:
             continue                         # صندوق ضخم يغطي فقرة: مرفوض
         inside = [w for w in words
                   if r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
                   and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) < 3 or len(inside) > 22:
+        if len(inside) < 2 or len(inside) > 30:
             continue                         # كلمة واحدة أو فقرة كاملة: لا يكفي لتحديد جملة
-        if len({(w[5], w[6]) for w in inside}) > 3:
+        if len({(w[5], w[6]) for w in inside}) > 4:
             continue
         union = fitz.Rect(inside[0][:4])
         for w in inside[1:]:
             union = union | fitz.Rect(w[:4])
-        if r.width * r.height > 4.0 * max(1.0, union.width * union.height):
+        if r.width * r.height > 8.0 * max(1.0, union.width * union.height):
             continue                         # الصندوق أكبر بكثير من كلماته: غير موثوق
         total += len(inside)
-        if total > 24:
+        if total > 32:
             return []
         for w in inside:
             out_by_line.setdefault((w[5], w[6]), []).append(w)
-    if not out_by_line or len(out_by_line) > 3:
+    if not out_by_line or len(out_by_line) > 4:
         return []
     rects_out = []
     for ws in out_by_line.values():

@@ -1668,6 +1668,8 @@ _ANSWER_FIX = [
     ("عىل", "على"), ("البالستيدات", "البلاستيدات"), ("بالستيدات", "بلاستيدات"),
     ("بالزمي", "بلازمي"), ("عكسييا", "عكسيًا"), ("طردييا", "طرديًا"),
     ("p_{\\text{initial}}=p_{\\text{final}}", "p_i=p_f"),
+    ("محفوطا", "محفوظًا"), ("محفوطاً", "محفوظًا"), ("التفاعالت", "التفاعلات"),
+    ("يثمثل", "يمثل"), ("وضوحا", "وضوحًا"), ("محيطها الخارجي", "محيطه الخارجي"),
 ]
 
 
@@ -1697,11 +1699,21 @@ def fix_answer_spelling(text):
     out = re.sub(r"(?<![\u0621-\u064A])وتوم(?![\u0621-\u064A])", "وتقوم", out)
     out = re.sub(r"(كتلة[^.\n]{0,40}?)ثابتًا", r"\1ثابتة", out)
     out = out.replace("ثابتة وثابتة المقدار", "ثابتة المقدار")
-    # وحدة متناقضة: وحدة مذكورة صراحة بالإجابة تغلب «لا توجد وحدة»، و«غير مذكورة» تصير الصياغة المعتمدة
-    out = re.sub(r"وحدة القياس:\s*[^\n]*مذكورة[^\n]*", "وحدة القياس: لا توجد وحدة", out)
-    _um2 = re.search(r"وحدة قياس\S*\s+(?:هي\s+)?([^\n.،]{2,40})", out)
-    if _um2 and not any(k in _um2.group(1) for k in ("لا توجد", "مذكورة", "غير")):
-        out = out.replace("وحدة القياس: لا توجد وحدة", "وحدة القياس: " + _um2.group(1).strip())
+    # وحدة متناقضة/مشوهة: الوحدة الصريحة الصحيحة تغلب «لا توجد وحدة»، وأي سطر وحدة
+    # فيه كلمات وصفية (مذكورة/صريحة/غير) أو تكرار «قياس» ليس وحدة فيُستبدل بالصياغة المعتمدة
+    _explicit_unit = None
+    for _pat in (r"(?:وحدة قياس\S*|وحدت\S*)\s+(?:هي\s+)?\(?([^\n.،()]{2,45})\)?",
+                 r"وحدة القياس\s*:\s*([^\n.،]{2,45})"):
+        _um2 = re.search(_pat, out)
+        if _um2:
+            _cand = _um2.group(1).strip(" .،:()")
+            if _cand and not any(k in _cand for k in ("لا توجد", "مذكورة", "غير", "صريحة", "قياس")):
+                _explicit_unit = _cand
+                break
+    out = re.sub(r"وحدة القياس:\s*[^\n]*(?:مذكورة|صريحة|غير مذكور|قياس\s+\S*\s*قياس)[^\n]*",
+                 "وحدة القياس: لا توجد وحدة", out)
+    if _explicit_unit:
+        out = re.sub(r"وحدة القياس:\s*لا توجد وحدة", "وحدة القياس: " + _explicit_unit, out)
     # قيمة علمية بصيغة عادية ^ تصبح رياضية كالكتاب (خارج $$ فقط)
     def _sci(m):
         return "$$" + m.group(1) + r" \times 10^{" + m.group(2) + "}$$"
@@ -1716,6 +1728,10 @@ def fix_answer_spelling(text):
     # لا تكرار لرقم الصفحة: قوس داخلي + سطر أخير = السطر الأخير وحده
     if re.search(r"(?m)^صفحة رقم\s*:?\s*\d+", out):
         out = re.sub(r"\s*\(صفحة\s*\d+\)", "", out)
+        out = re.sub(r"[،,]\s*صفحة\s*\d+\s*(?=\n|$)", "", out)
+        out = re.sub(r"\s+صفحة\s*\d+\.(?=\n)", ".", out)
+    out = re.sub(r"[،,]\s*\n(?=صفحة رقم)", "\n", out)
+    out = out.replace("،.", ".").replace("صفرا،", "صفرًا،").replace("صفرا\n", "صفرًا\n")
     out = re.sub(r"\s+(?:في|من|إلى|على)\s*\n(?=صفحة رقم)", "\n", out)
     _pm = re.search(r"(?m)^صفحة رقم\s*:?\s*\d+\.?\s*$", out)
     if _pm and _pm.end() < len(out.rstrip()):
@@ -1985,12 +2001,21 @@ def local_snippet(page, toks, span=2):
 
 
 def local_fallback(doc, pi, toks):
-    text, rects = local_snippet(doc[pi], toks)
+    # الاحتياط المحلي: أفضل جملة من الكتاب نفسه، برقم الصفحة المطبوع لا رقم PDF،
+    # وبإملاء مصحح وتحديد حول الجملة نفسها
+    _dpi, derived, drects = _derive_best_highlight(doc, list(range(len(doc))), " ".join(toks))
+    if derived and drects:
+        pi, text, rects = _dpi, derived, drects
+    else:
+        text, rects = local_snippet(doc[pi], toks)
     if text_is_broken(doc[pi].get_text("text")):
         text = ""
-    return {"page_number": pi + 1, "pdf_page": pi + 1,
-            "answer": text or "هذه أقرب صفحة لسؤالك، وقد ظُلّل الجزء المحتمل فيها.",
-            "highlight": "", "page_image": render_page(doc, pi, rects),
+    text = fix_answer_spelling(text)
+    printed = printed_page_of(doc[pi]) or (pi + 1)
+    answer = (text + f"\nصفحة رقم {printed}") if text else "هذه أقرب صفحة لسؤالك، وقد ظُلّل الجزء المحتمل فيها."
+    return {"page_number": printed, "pdf_page": pi + 1,
+            "answer": answer,
+            "highlight": text, "page_image": render_page(doc, pi, rects),
             "note": "الذكاء الاصطناعي لا يستجيب الآن، وهذه أقرب فقرة في الكتاب لسؤالك.",
             "detail": " | ".join(LAST_AI_ERRORS[-2:]) or None, "_cache": False}
 
@@ -2259,10 +2284,14 @@ def answer_question(path, key, query, history=""):
         try:
             raw, provider, used, dims = attempt(cands)
         except AIUnavailable:
-            pi = 0 if small else cands[0]
-            if doc[pi].get_text("text").strip():
-                return local_fallback(doc, pi, toks)
-            raise
+            try:
+                time.sleep(0.6)
+                raw, provider, used, dims = attempt(cands)
+            except AIUnavailable:
+                pi = cands[0] if cands else 0
+                if doc[pi].get_text("text").strip():
+                    return local_fallback(doc, pi, toks)
+                raise
         answer, page_idx, printed, boxes, highlight = parse_reply(raw, used)
         # تحقق جودة صارم: أي خلل (غير موجود/خلط مصطلحين/ثابت بلا قيمة/قانون بلا نص/اقتباس مبتور) = إعادة محاولة بتصحيح صريح
         def _issues(ans, pi, hl):
@@ -2299,6 +2328,11 @@ def answer_question(path, key, query, history=""):
                 if not re.search(r"\d|ضعف|نصف|ربع|ثمان|جذر|√|مرات|مربع|مكعب النسبة", _plain) or \
                    (re.search(r"تضاعف", query) and not re.search(r"\d|جذر|√|ضعف|نصف|ربع|ثمان|مرات", _plain)):
                     iss.append("سؤال استنتاجي عن تغير مقدار؛ احسب نسبة التغير عددياً من القانون (كم ضعفاً/كم مرة) واذكرها صراحة، لا تكتفِ بقول أكبر/أصغر")
+            if re.search(r"وحدة القياس:\s*[^\n]*(مذكورة|صريحة|قياس\s+\S+\s+قياس)", ans) or \
+               ("لا توجد وحدة" in ans and re.search(r"(وحدت\S*|وحدة قياس\S*)\s+(هي\s+)?\(?[\u0621-\u064A]{3,}", ans)):
+                iss.append("سطر وحدة القياس متناقض أو مشوه؛ اكتب الوحدة الصريحة وحدها أو: وحدة القياس: لا توجد وحدة، لا تجمعهما")
+            if any(k in ans for k in ("محفوط", "التفاعالت", "يثمثل", "زخواص")):
+                iss.append("في الإجابة كلمة مشوهة إملائياً؛ راجع الإملاء واكتب الكلمات بصورتها الصحيحة")
             _vocab = set()
             for _pi in used:
                 _vocab.update(norm(doc[_pi].get_text("text")).split())
@@ -2331,6 +2365,18 @@ def answer_question(path, key, query, history=""):
                  except AIUnavailable:
                      pass
          _iss = _issues(answer, page_idx, highlight)
+        # حساب حتمي عام لقانون قوى: إذا تضاعف مقدار الطرف الأيمن ولم تذكر الإجابة
+        # نسبة التغير عددياً، احسبها من أسّي القانون نفسه (2^(b/a)) وأضفها صراحة
+        if page_idx is not None and "تضاعف" in query:
+            _plain2 = re.sub(r"\$\$.*?\$\$", "", answer, flags=re.S)
+            _fm = re.search(r"\^\s*\{?(\d+)\}?\s*=.*?\^\s*\{?(\d+)\}?", answer, flags=re.S)
+            if _fm and not re.search(r"\d|جذر|√|ضعف|نصف|ربع|ثمان|مرات", _plain2):
+                _a, _b = int(_fm.group(1)), int(_fm.group(2))
+                if _a and _b:
+                    _factor = 2 ** (_b / _a)
+                    _whole = int(round(_factor)) if abs(_factor - round(_factor)) < 1e-9 else None
+                    _fs = str(_whole) if _whole else (r"2\sqrt{2}" if (_a, _b) == (2, 3) else f"{_factor:.3g}")
+                    answer = answer.rstrip() + f"\nوبالحساب من القانون: عند تضاعف المقدار يزداد المقدار المقابل بمعامل $$" + _fs + "$$."
         rects = []
         _page_vocab = set()
         for _pi in used:
@@ -2364,6 +2410,11 @@ def answer_question(path, key, query, history=""):
             if _drr:
                 page_idx, rects, highlight, locate_text = _dpi, _drr, _derived, _derived
                 printed = None
+        if not rects and page_idx is not None:
+            _ht2 = [t for t in query_tokens(search_query + " " + answer) if t not in _COMMON]
+            _t2, _rr2 = local_snippet(doc[page_idx], _ht2, span=2)
+            if _rr2 and _t2:
+                rects, highlight = _rr2, fix_answer_spelling(_t2)
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z

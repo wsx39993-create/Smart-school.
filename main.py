@@ -313,6 +313,9 @@ _STOP = {norm(w) for w in
           "سوال سؤال اسئله اسئلة حل حلها احسب اوجد مثال امثله شرح فهمني بسرعه مره تكفى بليز يعني قصدي "
           "وش ليش ليه كيف عطني جيبلي طلعلي لخصلي قارنبين اختبرني القانون التعريف اشرحها اكثر والمثال طيب زين تمام الحين ذا هذي وشو شنو علمني درسني راجعلي").split()}
 
+# كلمات شائعة تتكرر في فقرات كثيرة: لا تُحسب وحدها دليلاً على موضع الجملة
+_COMMON = _STOP | {norm(w) for w in "ينص قانون القانون على أن بين يساوي يكون تكون في من إلى عن لا ما هو هي ذلك هذه هذا الذي التي كل أي عند لدى لدى نحو قبل بعد أيضا كما قد لقد إن لم لن".split()}
+
 # مرادفات بحث محلية: تحوّل عامية الطالب وأخطاءه الشائعة إلى مصطلحات الكتاب الفصحى
 # (مفرد/جمع وصيغ بديلة) حتى تصل الصفحة الصحيحة من أول مرة دون إعادة صياغة من الطالب.
 _SYNONYMS = {
@@ -894,7 +897,7 @@ def locate_rects(page, exact_text):
     m = len(nt)
     if m < 2:
         return []
-    distinctive = {i for i, w in enumerate(nt) if len(w) >= 3 and w not in _STOP}
+    distinctive = {i for i, w in enumerate(nt) if len(w) >= 3 and w not in _COMMON}
     need = max(2, int(m * 0.7 + 0.999)) if m >= 5 else m - 1
     best = None        # (hits, distinctive_hits, -span, matched)
     fallback = None
@@ -950,20 +953,31 @@ def locate_rects(page, exact_text):
                 span = (max(used_idx) - min(used_idx) + 1) if used_idx else length
                 if span - len(matched) > 5:
                     continue    # فجوات كبيرة = كلمات مبعثرة
-                cand = (len(taken), dhits, -span, matched)
-                if len(taken) >= need:
+                # نافذة واحدة متجاورة فقط: الكلمات المميزة أولاً، والشائعة (ينص/على/بين) لا تصنع موضعاً وحدها
+                dneed = max(2, int(len(distinctive) * 0.7 + 0.999)) if len(distinctive) >= 3 else 1
+                cand = (dhits, len(taken), -span, matched)
+                if dhits >= dneed and len(taken) >= need:
                     if best is None or cand[:3] > best[:3]:
                         best = cand
-                elif dhits >= 3 and len(taken) >= 3:   # مقطع مميز قصير متجاور يكفي احتياطاً
+                elif dhits >= 3 and dhits >= max(3, int(len(distinctive) * 0.6 + 0.999)) and len(taken) >= 3:
                     if fallback is None or cand[:3] > fallback[:3]:
                         fallback = cand
     chosen = best or fallback
     if chosen is None:
         return []
-    return _rects_of_matched(page, chosen[3])
+    matched = chosen[3]
+    # أسطر الجملة وحدها: سطر لا يحمل كلمة مميزة من الجملة (مثل «ينص» بفقرة مجاورة) يُحذف إطاره
+    dwords = [nt[i] for i in distinctive]
+    keep_lines = set()
+    for w in matched:
+        if any(_sim_forms(dw, _word_forms(w[4])) for dw in dwords):
+            keep_lines.add((w[5], w[6]))
+    if keep_lines:
+        matched = [w for w in matched if (w[5], w[6]) in keep_lines]
+    return _rects_of_matched(page, matched)
 
 
-def _validated_box_rects(page, rects):
+def _validated_box_rects(page, rects, highlight=""):
     """BOXES من الموديل احتياط أخير فقط، وبعد تحقق صارم: يُقلَّص كل صندوق لكلمات النص داخله فعلاً،
     ويُرفض الصندوق الضخم أو الممتد لأسطر كثيرة أو الذي لا يحتوي كلمات كافية. لا توسيع لأسطر كاملة."""
     page_rect = page.rect
@@ -988,6 +1002,7 @@ def _validated_box_rects(page, rects):
                 break
         if not placed:
             merged.append(r)
+    nt = [x for x in norm(highlight).split() if len(x) >= 3 and x not in _COMMON]
     out_by_line = {}
     total = 0
     for r in merged:
@@ -1008,13 +1023,23 @@ def _validated_box_rects(page, rects):
             union = union | fitz.Rect(w[:4])
         if r.width * r.height > 8.0 * max(1.0, union.width * union.height):
             continue                         # الصندوق أكبر بكثير من كلماته: غير موثوق
+        # صندوق لا يحمل كلمات مميزة من جملة الإجابة نفسها مرفوض (لا إطار حول «ينص» بفقرة أخرى)
+        if nt and not any(_sim_forms(tw, _word_forms(w[4])) for w in inside for tw in nt):
+            continue
         total += len(inside)
         if total > 32:
             return []
         for w in inside:
             out_by_line.setdefault((w[5], w[6]), []).append(w)
-    if not out_by_line or len(out_by_line) > 4:
+    if not out_by_line or len(out_by_line) > 3:
         return []
+    # أسطر متصلة فقط: فجوة سطر بلا تحديد بين إطارين = نوافذ متباعدة مرفوضة
+    line_keys = sorted(out_by_line, key=lambda k: min(w[1] for w in out_by_line[k]))
+    ys = [min(w[1] for w in out_by_line[k]) for k in line_keys]
+    hs = [max(w[3] for w in out_by_line[k]) - min(w[1] for w in out_by_line[k]) for k in line_keys]
+    for a in range(1, len(ys)):
+        if ys[a] - ys[a-1] > 2.6 * max(hs[a], hs[a-1], 1):
+            return []
     rects_out = []
     for ws in out_by_line.values():
         r = fitz.Rect(ws[0][:4])
@@ -1170,6 +1195,12 @@ def fix_answer_spelling(text):
     out = _DIAC.sub("", text)
     for wrong, right in _ANSWER_FIX:
         out = out.replace(wrong, right)
+    # فصل الأسطر الملتصقة: «وحدة القيصفحة» وأمثالها لا تظهر أبداً
+    out = out.replace("وحدة القيصفحة", "وحدة القياس")
+    out = re.sub(r"(وحدة القياس\s*:[^\n]*?)(صفحة رقم)", r"\1\n\2", out)
+    out = re.sub(r"([^\n])(وحدة القياس\s*:)", r"\1\n\2", out)
+    out = re.sub(r"([^\n])(صفحة رقم\s*\d)", r"\1\n\2", out)
+    out = re.sub(r"(القانون بالرموز\s*:)\s*(\$\$)", r"\1\n\2", out)
     return out
 
 
@@ -1264,6 +1295,10 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "9) راجع إجابتك وEXACT_TEXT إملائياً كلمة كلمة قبل الإرسال: لا تشكيل مخترع ولا حروف زائدة ولا كلمات مشوهة؛ "
         "اكتب أسماء القوانين والمصطلحات كما في الكتاب تماماً (مثال صحيح: ينص القانون الأول لكبلر على أن الكواكب تتحرك في مدارات إهليليجية، "
         "وتكون الشمس في إحدى البؤرتين — لا تكتب ينوّص ولا تجتمع الشمس ولا بؤرتي). EXACT_TEXT منسوخ حرفياً دون أي تغيير.\n"
+        "10) القانون بالرموز يُكتب بصيغة LaTeX بين $$...$$ في سطر مستقل، بنفس شكل الكتاب تماماً: كسور فوق وتحت بـ\\frac، "
+        "أسس علوية صغيرة بـ^، ورموز سفلية صغيرة بـ_، مثال: $$\\left(\\frac{T_A}{T_B}\\right)^2=\\left(\\frac{r_A}{r_B}\\right)^3$$ "
+        "ولا تكتب القانون أبداً بسطر واحد بعلامات ^ أو / خارج LaTeX مثل (TA/TB)^2. في جدول القوانين ضع القانون داخل الخلية بصيغة $...$ بنفس الطريقة. "
+        "واكتب كلاً من (القانون بالرموز) والمعادلة و(وحدة القياس: ...) و(صفحة رقم ...) في أسطر مستقلة منفصلة، لا تلصقها ببعضها أبداً.\n"
         "بعد الإجابة أضف الأسطر التالية بالضبط، كل واحد في سطر مستقل:\n")
 
 
@@ -1672,9 +1707,9 @@ def answer_question(path, key, query, history=""):
             rects = found.get(page_idx, [])
             if not rects and page_idx is not None:
                 # احتياط أخير: أقرب سطر/سطرين لكلمات الاقتباس نفسه (الجملة بالصفحة فلا صفحة بلا إطار)
-                _ht = query_tokens(highlight)
+                _ht = [t for t in query_tokens(highlight) if t not in _COMMON]
                 _t, _rr = local_snippet(doc[page_idx], _ht, span=2)
-                if sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= 3:
+                if len(_ht) >= 3 and sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= max(3, int(len(_ht) * 0.6 + 0.999)):
                     rects = _rr
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
@@ -1683,7 +1718,7 @@ def answer_question(path, key, query, history=""):
             for b in to_pixel_boxes(boxes, provider, w, h):
                 raw_rects.append(fitz.Rect(min(b[0], b[2]) * k, min(b[1], b[3]) * k, max(b[0], b[2]) * k, max(b[1], b[3]) * k))
             # BOXES احتياط أخير بتحقق صارم وتقليص لكلمات النص داخلها، دون توسيع لأسطر مجاورة
-            rects = _validated_box_rects(doc[page_idx], raw_rects)
+            rects = _validated_box_rects(doc[page_idx], raw_rects, highlight)
         if page_idx is None:   # سؤال توضيح أو معلومة غير موجودة بالكتاب: إجابة نصية دون صفحة
             return {"page_number": None, "pdf_page": None,
                     "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": "",
@@ -2215,6 +2250,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Reem+Kufi:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <style>
 :root{--green:#0e5a44;--green-d:#06291f;--emerald:#14946d;--gold:#d4af5a;--gold-d:#9a7a2c;--gold-l:#f6e7b8;
 --paper:#f5f2e9;--card:#fff;--card2:#faf6e8;--ink:#10201a;--muted:#5d6b64;--line:#e3dcc6;--sh:rgba(6,41,31,.38);
@@ -2407,6 +2444,9 @@ display:flex;padding:6px;gap:4px;background:rgba(6,41,31,.82);backdrop-filter:bl
 .cover .em,.shero .em{box-shadow:none;border-radius:50%}
 .vchip{margin:0 0 10px;font-size:.82rem;font-weight:600;color:var(--emerald)}
 .res .hint[dir=ltr]{font-size:.72rem;opacity:.8;overflow-wrap:anywhere}
+.math{direction:ltr;text-align:center;margin:10px 0;padding:12px 8px;background:rgba(212,175,90,.10);border:1px solid var(--line);border-radius:14px;overflow-x:auto;white-space:nowrap}
+.math .katex{font-size:1.25em}
+.imath{direction:ltr;unicode-bidi:isolate;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -2589,6 +2629,20 @@ function loading(){
 function showError(msg,retry,detail){
   $('out').innerHTML=`<div class="err"><p>${esc(msg)}</p>${detail?`<p dir="ltr" style="margin-top:8px;font-size:.75rem;opacity:.85;overflow-wrap:anywhere">${esc(detail)}</p>`:''}</div>`+(retry?`<button class="btn alt" onclick="lastRun()">${t('retry')}</button>`:'');
 }
+function renderAnswer(txt){
+  // يعرض LaTeX بين $$...$$ (و$...$ داخل الجداول) بتنسيق رياضي كالكتاب: كسور فوق وتحت وأسس ورموز سفلية
+  const parts=String(txt==null?'':txt).split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g);
+  return parts.map(part=>{
+    const disp=part.startsWith('$$')&&part.endsWith('$$')&&part.length>4;
+    const inl=!disp&&part.startsWith('$')&&part.endsWith('$')&&part.length>2;
+    if(disp||inl){
+      const tex=part.slice(disp?2:1,disp?-2:-1).trim();
+      if(typeof window!=='undefined'&&window.katex){try{return `<span class="${disp?'math':'imath'}" dir="ltr">${katex.renderToString(tex,{displayMode:disp,throwOnError:false})}</span>`}catch(_){}}
+      return `<span class="${disp?'math':'imath'}" dir="ltr">${esc(tex)}</span>`;
+    }
+    return esc(part);
+  }).join('');
+}
 function showResult(d,o){
   o=o||{};
   const same=d.pdf_page===d.page_number;
@@ -2596,7 +2650,7 @@ function showResult(d,o){
    ${d.note?`<p class="note">${esc(d.note)}</p>`:''}
    ${d.detail?`<p dir="ltr" class="hint">${esc(d.detail)}</p>`:''}
    ${d.verified?`<p class="vchip">✓ ${t('verified')}</p>`:''}
-   ${d.answer?`<p class="atext">${esc(d.answer)}</p>`:''}
+   ${d.answer?`<div class="atext">${renderAnswer(d.answer)}</div>`:''}
    ${d.highlight?`<blockquote><small>${t('fromBook')}</small>${esc(d.highlight)}</blockquote>`:''}
    ${d.page_image?`<figure><img src="${d.page_image}" alt="" onclick="zoomImg(this.src)"><figcaption>${t('pageCap')}</figcaption></figure>`:''}</div>`;
   if(!o.noscroll)$('out').scrollIntoView({behavior:'smooth',block:'start'});

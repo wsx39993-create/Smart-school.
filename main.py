@@ -947,31 +947,86 @@ def _word_seqs(page):
     return [logical, words]
 
 
-def _rects_of_matched(page, matched):
-    """إطار لكل سطر حول كلمات الجملة المطابقة وحدها، لا حول السطر كاملاً ولا أسطر مجاورة.
-    يرفض إن ضم الإطار كلمات غريبة كثيرة أو امتد لأكثر من 3 أسطر: لا إطار خير من إطار غلط."""
+def _visual_lines(words):
+    """أسطر بصرية حقيقية بتجميع الكلمات متقاربة المركز العمودي، لا بمفتاح (block,line)
+    الذي قد يقسم السطر الواحد لمجموعات متداخلة فتتكرر الإطارات فوق بعضها."""
+    lines = []
+    for w in sorted(words, key=lambda w: ((w[1] + w[3]) / 2, w[0])):
+        cy = (w[1] + w[3]) / 2
+        placed = False
+        for line in lines:
+            lcy = sum((x[1] + x[3]) / 2 for x in line) / len(line)
+            lh = max(x[3] - x[1] for x in line) or 1
+            if abs(cy - lcy) <= max(3.0, 0.55 * lh):
+                line.append(w)
+                placed = True
+                break
+        if not placed:
+            lines.append([w])
+    for line in lines:
+        line.sort(key=lambda w: w[0])
+    lines.sort(key=lambda line: min(w[1] for w in line))
+    return lines
+
+
+def _tight_rects(page, matched):
+    """إطار واحد لكل سطر بصري، حدوده الأفقية من أول كلمة مطابقة لآخر كلمة مطابقة
+    بنفس السطر فقط (x0/x1 من إحداثيات الكلمات نفسها)، لا عرض السطر كاملاً.
+    يُقصّ أي كلمات قبل بداية الجملة أو بعد نهايتها، ويُشترط أن تكون ≥80% من
+    الكلمات داخل الإطار من الجملة نفسها وإلا قُصّ لأكثف مقطع أو رُفض."""
     if not matched:
         return []
-    by_line = {}
-    for w in matched:
-        by_line.setdefault((w[5], w[6]), []).append(w)
-    if len(by_line) > 3:
-        return []
-    all_words = page_words(page)
-    rects = []
-    for key, ws in by_line.items():
-        r = fitz.Rect(ws[0][:4])
-        for w in ws[1:]:
-            r = r | fitz.Rect(w[:4])
-        # كلمات غريبة تقع مراكزها داخل الإطار في نفس السطر: هامش بسيط فقط (علامة/كلمة ملتصقة)
-        inside = [w for w in all_words if (w[5], w[6]) == key
-                  and r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
-                  and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) - len(ws) > max(4, len(ws)):
+    matched_set = set(matched)
+    rects, retained = [], 0
+    for line in _visual_lines(page_words(page)):
+        flags = [w in matched_set for w in line]
+        if not any(flags):
+            continue
+        # أكثف مقطع متصل (بترتيب x) يحقق نسبة مطابقة ≥80% ويضم أكبر عدد كلمات مطابقة
+        best = None  # (matched_count, ratio, -span, i, j)
+        n = len(line)
+        for i in range(n):
+            if not flags[i]:
+                continue
+            mc = 0
+            for j in range(i, n):
+                mc += 1 if flags[j] else 0
+                if not flags[j]:
+                    continue
+                total = j - i + 1
+                ratio = mc / total
+                if ratio < 0.8:
+                    continue
+                cand = (mc, ratio, -(line[j][2] - line[i][0]), i, j)
+                if best is None or cand > best:
+                    best = cand
+        if best is None:
             return []
-        rects.append(r)
+        mc, ratio, _negspan, i, j = best
+        if mc < 0.6 * sum(flags):
+            if sum(flags) <= 2 and sum(flags) < 0.25 * len(matched_set):
+                continue       # كلمات شاردة بسطر مجاور: تُحذف ولا تُسقط التحديد كله
+            return []          # المطابقة مبعثرة بالسطر: قصّها يشوه الجملة، ارفض
+        run = [line[k] for k in range(i, j + 1) if flags[k]]
+        retained += len(run)
+        rects.append(fitz.Rect(min(w[0] for w in run), min(w[1] for w in run),
+                               max(w[2] for w in run), max(w[3] for w in run)))
+    if not rects or len(rects) > 3:
+        return []
+    if retained < 0.7 * len(matched_set):
+        return []
     rects.sort(key=lambda r: (r.y0, r.x0))
-    return rects
+    # لا تداخل أبداً: أي تقاطع عمودي بين إطارين متتاليين يُقسم من المنتصف
+    for a in range(1, len(rects)):
+        if rects[a].y0 < rects[a - 1].y1:
+            mid = (rects[a].y0 + rects[a - 1].y1) / 2
+            rects[a - 1] = fitz.Rect(rects[a - 1].x0, rects[a - 1].y0, rects[a - 1].x1, mid)
+            rects[a] = fitz.Rect(rects[a].x0, mid, rects[a].x1, rects[a].y1)
+    return [r for r in rects if r.width > 2 and r.height > 2]
+
+
+def _rects_of_matched(page, matched):
+    return _tight_rects(page, matched)
 
 
 def _word_forms(raw):
@@ -1002,7 +1057,35 @@ def _sim_forms(nt_word, forms):
     return 0
 
 
-def locate_rects(page, exact_text):
+def _trim_exact(exact_text, query=""):
+    """EXACT_TEXT جملة واحدة قصيرة: إن جاء فقرة/جملتين اختر الجملة الأقرب لسؤال
+    الطالب (تعريف النظام المغلق جملته الأخيرة، لا جملة الشرط قبلها)، وإن طالت
+    الجملة ابدأ من علامة التعريف (يُسمى/يوصف/ينص) حتى لا يمتد الإطار لما قبلها."""
+    clauses = [c.strip() for c in re.split(r"[.!؟?؛;\n]+", exact_text or "") if len(c.split()) >= 3]
+    if not clauses:
+        return exact_text or ""
+    qt = {t for t in norm(query).split() if len(t) >= 3 and t not in _COMMON}
+    def score(idx_c):
+        idx, c = idx_c
+        ct = [t for t in norm(c).split() if t and not t.isdigit()]
+        hits = sum(1 for t in ct if t in qt)
+        distinct = sum(1 for t in ct if len(t) >= 3 and t not in _COMMON)
+        return (hits * 3 + distinct - 0.15 * len(ct) + idx * 0.01)
+    chosen = max(enumerate(clauses), key=score)[1] if len(clauses) > 1 else clauses[0]
+    words = chosen.split()
+    if len(words) > 16:
+        markers = {"ويسمى", "يسمى", "ويُسمى", "يوصف", "ينص", "وينص"}
+        for i in range(2, len(words) - 4):
+            if norm(words[i]) in {norm(m) for m in markers}:
+                words = words[i:]
+                break
+        words = words[:18]
+        chosen = " ".join(words)
+    return chosen
+
+
+def locate_rects(page, exact_text, query=""):
+    exact_text = _trim_exact(exact_text, query)
     """تحديد احترافي: محاذاة متتابعة (DP) لجملة الإجابة داخل كلمات الصفحة، بأي ترتيب
     قراءة (RTL) وبأي اتجاه حروف، مع عقوبة على الفجوات والأسطر الزائدة. يختار أضيق نافذة
     تحمل أغلب الكلمات المميزة، فلا يمتد الإطار لفقرة كاملة ولا يلتقط كلمات متكررة من
@@ -1082,84 +1165,82 @@ def locate_rects(page, exact_text):
     return _rects_of_matched(page, matched)
 
 
+def _sequence_filter(matched, nt_all, nt):
+    """يبقي فقط أطول تتابع من الكلمات المطابقة بترتيب قراءة الجملة نفسه (RTL:
+    سطراً بعد سطر ومن اليمين)، فيسقط أي «النظام/كتلة» شاردة قبل بداية الجملة."""
+    seq = sorted(matched, key=lambda w: (round((w[1] + w[3]) / 2 / 8), -w[0]))
+    m = len(nt_all)
+    def hit(w, tw):
+        v = _sim_forms(tw, _word_forms(w[4]))
+        return v == 2 or (tw in nt and v >= 1)
+    # dp[j][a] أطول تتابع ينتهي عند كلمة j مطابقة لكلمة الجملة a
+    dp = [[0] * m for _ in seq]
+    parent = [[None] * m for _ in seq]
+    for j, w in enumerate(seq):
+        for a in range(m):
+            if not hit(w, nt_all[a]):
+                continue
+            best, par = 1, None
+            if a:
+                for pj in range(j):
+                    for pa in range(a):
+                        if dp[pj][pa] and dp[pj][pa] + 1 > best:
+                            best, par = dp[pj][pa] + 1, (pj, pa)
+            dp[j][a], parent[j][a] = best, par
+    best_end, best_val = None, 0
+    for j in range(len(seq)):
+        for a in range(m):
+            if dp[j][a] > best_val:
+                best_val, best_end = dp[j][a], (j, a)
+    if not best_end or best_val < 2:
+        return []
+    out, cur = [], best_end
+    while cur is not None:
+        out.append(seq[cur[0]])
+        cur = parent[cur[0]][cur[1]]
+    return out[::-1]
+
+
 def _validated_box_rects(page, rects, highlight=""):
-    """BOXES من الموديل احتياط أخير فقط، وبعد تحقق صارم: يُقلَّص كل صندوق لكلمات النص داخله فعلاً،
-    ويُرفض الصندوق الضخم أو الممتد لأسطر كثيرة أو الذي لا يحتوي كلمات كافية. لا توسيع لأسطر كاملة."""
+    """BOXES احتياط أخير: لا يُرسم الصندوق كما هو أبداً؛ تُستخرج منه فقط الكلمات
+    المطابقة لجملة الإجابة، ثم إطار ضيق بحدود تلك الكلمات وحدها لكل سطر بصري.
+    صندوق بلا كلمات مميزة من الجملة أو ضخم كفقرة مرفوض."""
     page_rect = page.rect
     words = page_words(page)
-    if not words:
+    if not words or not highlight:
         return []
-    # ادمج الصناديق المتداخلة/المتقاربة على نفس السطر أولاً ثم تحقق من المدمج
-    raw = []
+    nt_all = [x for x in norm(_trim_exact(highlight)).split() if x and not x.isdigit()]
+    nt = [x for x in nt_all if len(x) >= 3 and x not in _COMMON]
+    if not nt:
+        return []
+    matched, seen = [], set()
     for r in rects or []:
-        r = fitz.Rect(r) & page_rect
-        if not r.is_empty and r.width >= 2 and r.height >= 2:
-            raw.append(r)
-    raw.sort(key=lambda r: (round(r.y0 / 6), r.x0))
-    merged = []
-    for r in raw:
-        placed = False
-        for i, m in enumerate(merged):
-            v_overlap = min(m.y1, r.y1) - max(m.y0, r.y0)
-            if v_overlap > 0.5 * min(m.height, r.height) and r.x0 <= m.x1 + 18 and m.x0 <= r.x1 + 18:
-                merged[i] = m | r
-                placed = True
-                break
-        if not placed:
-            merged.append(r)
-    nt = [x for x in norm(highlight).split() if len(x) >= 3 and x not in _COMMON]
-    out_by_line = {}
-    total = 0
-    for r in merged:
         r = fitz.Rect(r) & page_rect
         if r.is_empty or r.width < 4 or r.height < 4:
             continue
-        if r.height > page_rect.height * 0.08 or r.width > page_rect.width * 0.98:
-            continue                         # صندوق ضخم يغطي فقرة: مرفوض
+        if r.height > page_rect.height * 0.12 or r.width > page_rect.width * 0.98:
+            continue
         inside = [w for w in words
                   if r.x0 - 2 <= (w[0] + w[2]) / 2 <= r.x1 + 2
                   and r.y0 - 2 <= (w[1] + w[3]) / 2 <= r.y1 + 2]
-        if len(inside) < 2 or len(inside) > 20:
-            continue                         # كلمة واحدة أو فقرة كاملة: لا يكفي لتحديد جملة
-        if len({(w[5], w[6]) for w in inside}) > 4:
+        if len(inside) > 40:
             continue
-        union = fitz.Rect(inside[0][:4])
-        for w in inside[1:]:
-            union = union | fitz.Rect(w[:4])
-        if r.width * r.height > 8.0 * max(1.0, union.width * union.height):
-            continue                         # الصندوق أكبر بكثير من كلماته: غير موثوق
-        # صندوق لا يحمل كلمات مميزة من جملة الإجابة نفسها مرفوض (لا إطار حول «ينص» بفقرة أخرى)
-        if nt and not any(_sim_forms(tw, _word_forms(w[4])) for w in inside for tw in nt):
-            continue
-        # سطر بلا كلمة مميزة من الجملة لا يدخل الإطار (لا فقرة مجاورة)
-        if nt:
-            dlines = {(w[5], w[6]) for w in inside
-                      if any(_sim_forms(tw, _word_forms(w[4])) for tw in nt)}
-            inside = [w for w in inside if (w[5], w[6]) in dlines]
-            if len(inside) < 2:
-                continue
-        total += len(inside)
-        if total > 24:
-            return []
         for w in inside:
-            out_by_line.setdefault((w[5], w[6]), []).append(w)
-    if not out_by_line or len(out_by_line) > 3:
+            if w in seen:
+                continue
+            # مطابقة حرفية للكلمات الشائعة/القصيرة، وتقريبية للمميزة فقط
+            if any(_sim_forms(tw, _word_forms(w[4])) == 2
+                   or (tw in nt and _sim_forms(tw, _word_forms(w[4])) >= 1) for tw in nt_all):
+                matched.append(w)
+                seen.add(w)
+    if len(matched) < 2 or len(matched) > 24:
         return []
-    # أسطر متصلة فقط: فجوة سطر بلا تحديد بين إطارين = نوافذ متباعدة مرفوضة
-    line_keys = sorted(out_by_line, key=lambda k: min(w[1] for w in out_by_line[k]))
-    ys = [min(w[1] for w in out_by_line[k]) for k in line_keys]
-    hs = [max(w[3] for w in out_by_line[k]) - min(w[1] for w in out_by_line[k]) for k in line_keys]
-    for a in range(1, len(ys)):
-        if ys[a] - ys[a-1] > 2.6 * max(hs[a], hs[a-1], 1):
-            return []
-    rects_out = []
-    for ws in out_by_line.values():
-        r = fitz.Rect(ws[0][:4])
-        for w in ws[1:]:
-            r = r | fitz.Rect(w[:4])
-        rects_out.append(r)
-    rects_out.sort(key=lambda r: (r.y0, r.x0))
-    return rects_out
+    if not any(_sim_forms(tw, _word_forms(w[4])) for w in matched for tw in nt):
+        return []
+    matched = _sequence_filter(matched, nt_all, nt)
+    if len(matched) < 2:
+        return []
+    return _tight_rects(page, matched)
 
 
 # ═════════════════════════ الذكاء الاصطناعي ═════════════════════════
@@ -1301,6 +1382,7 @@ _ANSWER_FIX = [
     ("ماهو", "ما هو"), ("ماهي", "ما هي"), ("القيصفحة", "القياس"),
     ("ثابتا قبل", "ثابتًا قبل"), ("يبقى ثابتا", "يبقى ثابتًا"),
     ("الجذب الكونيي", "الجذب الكوني"), ("الزخن", "الزخم"), ("الكتله", "الكتلة"),
+    ("الخارجية تهمل", "الخارجية تُهمَل"), ("تهمل لعدم", "تُهمَل لعدم"), ("تهمل", "تُهمَل"),
 ]
 
 
@@ -1486,12 +1568,18 @@ def _merge_rects(rects, page_rect):
                 break
         if not placed:
             merged.append(r)
-    return merged[:6]   # جملة الإجابة فقط: بضعة أسطر كحد أقصى، لا فقرة كاملة
+    merged.sort(key=lambda r: (r.y0, r.x0))
+    for a in range(1, len(merged)):   # لا إطارات متداخلة أبداً مهما كان مصدرها
+        if merged[a].y0 < merged[a - 1].y1 and merged[a].x0 < merged[a - 1].x1 and merged[a - 1].x0 < merged[a].x1:
+            mid = (merged[a].y0 + merged[a - 1].y1) / 2
+            merged[a - 1] = fitz.Rect(merged[a - 1].x0, merged[a - 1].y0, merged[a - 1].x1, mid)
+            merged[a] = fitz.Rect(merged[a].x0, mid, merged[a].x1, merged[a].y1)
+    return [r for r in merged if r.width > 2 and r.height > 2][:6]
 
 def render_page(doc, page_num, rects):
     page = doc[page_num]
     for r in _merge_rects(rects, page.rect):
-        r = r + (-2, -1.5, 2, 1.5)
+        r = r + (-1.5, -1, 1.5, 1)
         # إطار أحمر رفيع فقط حول سطر جملة الإجابة، دون أي تعبئة تخفي النص.
         # التظليل الأصفر الموجود أصلاً في الكتاب لا يُمسّ.
         page.draw_rect(r, color=(1, 0, 0), fill=None, width=1.4, overlay=True)
@@ -1564,18 +1652,10 @@ def local_snippet(page, toks, span=2):
     if bi < 0:
         return "", []
     sel = groups[bi:bi + span]
-    rects = []
-    for g in sel:
-        # إطار حول الكلمات المطابقة وحدها لا السطر كاملاً: من أول كلمة مطابقة لآخرها بالسطر
-        hit = [w for w in g if any(t in norm(w[4]).replace(" ", "") or norm(w[4]).replace(" ", "") in t
-                                   for t in toks if len(t) >= 3)]
-        use = hit if hit else []
-        if not use:
-            continue
-        r = fitz.Rect(use[0][:4])
-        for w in use[1:]:
-            r = r | fitz.Rect(w[:4])
-        rects.append(r)
+    hit = [w for g in sel for w in g
+           if any(t in norm(w[4]).replace(" ", "") or norm(w[4]).replace(" ", "") in t
+                  for t in toks if len(t) >= 3)]
+    rects = _tight_rects(page, hit) if hit else []
     text = "\n".join(unicodedata.normalize("NFKC", " ".join(w[4] for w in g)) for g in sel)
     return text, rects
 
@@ -1880,7 +1960,7 @@ def answer_question(path, key, query, history=""):
         if locate_text and page_idx is not None:
             found = {}
             for pi in used:
-                rr = locate_rects(doc[pi], locate_text)
+                rr = locate_rects(doc[pi], locate_text, search_query)
                 if rr:
                     found[pi] = rr
             if found and page_idx not in found:

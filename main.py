@@ -59,10 +59,10 @@ MAX_UPLOAD = 500 * 1024 * 1024   # 500 ميجابايت
 ANALYSIS_DPI = 120
 OCR_DPI = 110
 DISPLAY_DPI = 110
-HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "4.0"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)
+HEDGE_SECONDS = float(os.environ.get("HEDGE_SECONDS", "2.5"))              # إذا تأخر الموديل الأول أكثر من هذا يبدأ الثاني بالتوازي (أسرع نتيجة تفوز)؛ 2.5ث توازن بين السرعة وعدم مضاعفة التكلفة
 WEB_SEARCH = os.environ.get("WEB_SEARCH", "1") == "1"   # بحث قوقل/الإنترنت للتحقق قبل الإجابة (اضبطه 0 لإيقافه)
-WEB_TIMEOUT = float(os.environ.get("WEB_TIMEOUT", "12"))
-CAND_PAGES = 5                   # عدد الصفحات المرشحة التي يقرؤها الموديل
+WEB_TIMEOUT = float(os.environ.get("WEB_TIMEOUT", "6"))   # أقصى انتظار لبحث الويب؛ لا ننتظره أصلاً إذا وُجدت صفحة قوية محلياً (انظر answer_question)
+CAND_PAGES = 4                   # أقوى 4 صفحات مرشحة فقط: مدخلات أقل = رد أسرع وأرخص، والترتيب المحلي+المرادفات يجعلها كافية عادة
 MAX_IMG_PAGES = 3                # أقصى صفحات تُرسل كصور في الكتب الكبيرة
 SMALL_DOC = 8                    # ملف بهذا الحجم أو أقل: يقرأ الموديل كل صفحاته مباشرة
 TEXT_PAGES = 3                   # عدد الصفحات المرسلة للموديل في الكتب النصية
@@ -298,7 +298,8 @@ _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s or "")
     s = _DIAC.sub("", s)
-    for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ٱ", "ا"), ("ى", "ي"), ("ة", "ه")):
+    for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ٱ", "ا"), ("ى", "ي"), ("ة", "ه"),
+                 ("ؤ", "و"), ("ئ", "ي")):   # توحيد صور الهمزة حتى لا تضيع الكلمة بسبب خطأ إملائي
         s = s.replace(a, b)
     s = _PUNCT.sub(" ", s.lower())
     return re.sub(r"\s+", " ", s).strip()
@@ -306,7 +307,233 @@ def norm(s: str) -> str:
 
 _STOP = {norm(w) for w in
          ("ما ماذا ماهو ماهي من هو هي هل كيف لماذا ليش ليه متى اين وين في على عن الى ذلك هذا هذه الذي التي "
-          "ايش وش شو ايه اذكر عرف وضح اشرح علل فسر عدد لي لنا معنى").split()}
+          "ايش وش شو ايه اذكر عرف وضح اشرح علل فسر عدد لي لنا معنى "
+          # كلمات طلب عامية/أفعال أمر: تصف نوع الطلب لا موضوعه، فلا تُستخدم في البحث داخل الكتاب
+          "ابي ابغى ابغا عطني اعطني جيب طلع وريني ورني هات لخص تلخيص قارن مقارنه اختبرني اختبار "
+          "سوال سؤال اسئله اسئلة حل حلها احسب اوجد مثال امثله شرح فهمني بسرعه مره تكفى بليز يعني قصدي "
+          "وش ليش ليه كيف عطني جيبلي طلعلي لخصلي قارنبين اختبرني القانون التعريف اشرحها اكثر والمثال طيب زين تمام الحين ذا هذي وشو شنو علمني درسني راجعلي").split()}
+
+# مرادفات بحث محلية: تحوّل عامية الطالب وأخطاءه الشائعة إلى مصطلحات الكتاب الفصحى
+# (مفرد/جمع وصيغ بديلة) حتى تصل الصفحة الصحيحة من أول مرة دون إعادة صياغة من الطالب.
+_SYNONYMS = {
+    "كتله": "كتلة كتل نظام مغلق لا يكتسب لا يفقد",
+    "كتل": "كتلة كتل",
+    "حفظ": "محفوظ ثابت لا يتغير",
+    "زخم": "زخم كمية التحرك",
+    "دفع": "دفع قوة زمن تغير الزخم",
+    "قانون": "قانون معادلة علاقة صيغة",
+    "قوانين": "قانون معادلات علاقات",
+    "وحده": "وحدة قياس وحدات",
+    "طاقه": "طاقة شغل",
+    "سرعه": "سرعة سرعات معدل",
+    "تسارع": "تسارع عجلة",
+    "قوه": "قوة قوى نيوتن",
+    "وزن": "وزن جاذبية كتلة",
+    "جسم": "جسم أجسام",
+    "اجسام": "جسم أجسام",
+    "خليه": "خلية خلايا",
+    "خلايا": "خلية خلايا",
+    "حيوان": "حيوان حيوانات",
+    "حيوانات": "حيوان حيوانات",
+    "نبات": "نبات نباتات",
+    "نباتات": "نبات نباتات",
+    "فقاريات": "فقاريات فقارية",
+    "لافقاريات": "لافقاريات لافقارية",
+    "صفحه": "صفحة صفحات",
+    "تعريف": "تعريف يعرف يسمى يطلق مصطلح",
+    "مثال": "مثال أمثلة تطبيق",
+    "امثله": "مثال أمثلة",
+    "جدول": "جدول قوانين",
+    "مقارنه": "مقارنة فرق اختلاف تشابه",
+    "فرق": "فرق اختلاف مقارنة",
+    "سبب": "سبب لأن يرجع إلى",
+    "ليش": "سبب لأن",
+    "كيف": "طريقة خطوات كيفية",
+    "وحدهقياس": "وحدة قياس",
+    "رمز": "رمز يرمز له",
+    "معادله": "معادلة قانون علاقة",
+    "مساله": "مسألة مثال حل",
+    "اختبار": "اختبار أسئلة تقويم",
+    "ملخص": "ملخص مراجعة أهم",
+    "درس": "درس شرح",
+    "فيزيا": "فيزياء",
+    "احيا": "أحياء",
+    "كيميا": "كيمياء",
+    "حركيه": "حركية حركة",
+    "وضع": "وضع جاذبية ارتفاع",
+    "جاذبيه": "جاذبية جذب",
+    "عزم": "عزم دوران قوة",
+    "شغل": "شغل قوة إزاحة",
+    "قدره": "قدرة شغل زمن",
+    "احتكاك": "احتكاك سطح قوة",
+    "دورانيه": "دورانية زاوية دوران",
+    "زاويه": "زاوية زاوي",
+    "تصادم": "تصادم زخم نظام مغلق",
+    "وسايد": "وسائد هوائية زمن قوة",
+    "تمثيل": "تمثيل ضوئي بناء ضوئي",
+    "ضويي": "ضوئي ضوء",
+    "فقاريه": "فقارية فقاريات",
+    "لافقاريه": "لافقارية لافقاريات",
+}
+
+# تصحيح إملائي محلي فوري لأشهر كلمات المناهج كما يكتبها الطلاب خطأً
+# (المفاتيح بصيغة norm: ة→ه، ئ→ي...). يُطبَّق قبل البحث فقط، ولا يُعرض على الطالب ولا يصحح لغته.
+_SPELL_FIX = {
+    "كتله": "كتلة", "الكته": "كتلة", "كتلا": "كتلة",
+    "زخن": "زخم", "زحم": "زخم", "الزخمم": "زخم",
+    "دفعع": "دفع", "طاقه": "طاقة", "الطاقة": "طاقة",
+    "حركيه": "حركية", "حركييه": "حركية", "حركي": "حركية",
+    "وضعع": "وضع", "جاذبيه": "جاذبية", "جازبيه": "جاذبية", "جادبيه": "جاذبية",
+    "تسارعع": "تسارع", "تصارع": "تسارع", "سرعه": "سرعة", "سرعا": "سرعة",
+    "عزمم": "عزم", "شغلل": "شغل", "قدره": "قدرة", "قددره": "قدرة",
+    "احتكاكك": "احتكاك", "احتقاق": "احتكاك",
+    "فقارياتت": "فقاريات", "فقريات": "فقاريات", "لافقارياتت": "لافقاريات",
+    "لافقريات": "لافقاريات", "خليه": "خلية", "خليا": "خلية",
+    "تمثيل": "تمثيل", "ضويي": "ضوئي", "ضوءي": "ضوئي",
+    "قوه": "قوة", "قوا": "قوة", "نيوتنن": "نيوتن",
+    "تصادمم": "تصادم", "دورانيه": "دورانية", "زاويه": "زاوية",
+    "كبلرر": "كبلر", "جولل": "جول", "واطط": "واط",
+}
+_PHRASE_FIX = [
+    ("حفظ الكتله", "حفظ كتلة نظام مغلق لا يكتسب لا يفقد"),
+    ("الطاقه الحركيه", "طاقة حركية"), ("طاقه حركيه", "طاقة حركية"),
+    ("طاقه الوضع", "طاقة وضع جاذبية"), ("التمثيل الضويي", "تمثيل ضوئي"),
+    ("لا فقاريات", "لافقاريات"), ("الفقاريات واللافقاريات", "فقاريات لافقاريات"),
+    ("قانون الزخن", "قانون زخم"), ("حفظ الزخن", "حفظ زخم"),
+]
+
+
+def correct_query(query):
+    """يصحح أشهر أخطاء الطلاب الإملائية محلياً قبل البحث (لا يغيّر سؤال الطالب المعروض)."""
+    q = " " + norm(query) + " "
+    for wrong, right in _PHRASE_FIX:
+        q = q.replace(" " + norm(wrong) + " ", " " + norm(right) + " ")
+    out = []
+    for w in q.split():
+        base = w[2:] if w.startswith("ال") and len(w) > 4 else w
+        if base == w and len(w) > 4 and w[0] in "بل":   # بالطاقه/للكتله
+            base = w[1:]
+            if base.startswith("ال") and len(base) > 4:
+                base = base[2:]
+        out.append(norm(_SPELL_FIX.get(w) or _SPELL_FIX.get(base) or w))
+    return " ".join(out)
+
+
+def local_search_terms(query):
+    """مصطلحات فصحى مرادفة لبحث الكتاب، مشتقة من كلمات الطالب كما كتبها (عامية أو مختصرة)."""
+    out = []
+    for w in correct_query(query).split():
+        variants = [w]
+        if w.startswith("وال") and len(w) > 5:
+            variants.append(w[3:])
+        if w.startswith("ال") and len(w) > 4:
+            variants.append(w[2:])
+        for extra in " ".join(_SYNONYMS.get(v, "") for v in variants).split():
+            e = norm(extra)
+            if e and e not in out:
+                out.append(e)
+    return " ".join(out)
+
+
+_REQ_PATTERNS = [
+    ("جدول قوانين", ("جدول", "قوانين", "كل القوانين")),
+    ("سؤال اختبار", ("اختبرني", "اختبار", "اسئله", "أسئلة", "سوال اختيار", "اختيار من متعدد")),
+    ("مقارنة", ("قارن", "مقارنه", "مقارنة", "الفرق بين", "فرق بين", "وش الفرق")),
+    ("تلخيص", ("لخص", "تلخيص", "ملخص", "اختصر")),
+    ("شرح مثال", ("مثال", "امثله", "أمثلة", "شرح المثال")),
+    ("مسألة حسابية", ("احسب", "اوجد", "أوجد", "حلها", "حل المساله", "حل المسألة", "كم يساوي", "ما مقدار")),
+    ("قانون", ("قانون", "معادله", "معادلة", "صيغه", "صيغة")),
+    ("تعريف", ("تعريف", "عرف", "ما هو", "ماهو", "ايش هو", "وش هو", "وش يعني", "معنى")),
+]
+
+def classify_request(query):
+    """تصنيف محلي فوري لنوع طلب الطالب (بدون موديل) يُمرَّر للتعليمات فلا يضيع الموديل وقتاً في التخمين."""
+    q = " " + norm(query) + " "
+    if re.search(r"\d", query or "") and any(k in q for k in ("احسب", "اوجد", "حل", "كم", "مقدار")):
+        return "مسألة حسابية"
+    for kind, keys in _REQ_PATTERNS:
+        if any(norm(k) in q for k in keys):
+            return kind
+    return "شرح/تعريف"
+
+# إشارات مختصرة تعتمد على السياق: «ذي/هذا/نفسه/كمل/ليش/كيف يعني» لا معنى لها وحدها
+_REF_WORDS = {norm(w) for w in "ذي هذي هذا هذه ذا نفسه نفسها كمل كمّل ليش ليه والمثال اشرحها اشرحه كذا طيب وبعدين".split()}
+_REF_PHRASES = ("كيف يعني", "وش يعني", "ايش يعني", "يعني ايش", "يعني وش", "كمل الشرح", "اشرح اكثر", "اشرحها اكثر")
+
+
+def is_followup_ref(query):
+    """هل السؤال إشارة/اختصار يعتمد على آخر سؤال وجواب؟ (محلياً، دون موديل)"""
+    q = norm(query)
+    if any(norm(p) in q for p in _REF_PHRASES):
+        return True
+    words = q.split()
+    return bool(words) and any(w in _REF_WORDS for w in words) and len(words) <= 6
+
+
+def needs_context(query):
+    """سؤال إشارة بلا موضوع أصلاً (ليش؟/كمل/ذي وش؟): لا يمكن فهمه دون سياق سابق."""
+    q = norm(query)
+    if not is_followup_ref(query):
+        return False
+    content = [w for w in q.split() if w not in _STOP and w not in _REF_WORDS and len(w) >= 3]
+    return not content
+
+
+# كشف المادة/الدرس محلياً من كلمات السؤال لتضييق البحث وتمريره للتعليمات
+_TOPIC_HINTS = [
+    ("فيزياء – الزخم وحفظه", "زخم دفع تصادم نظام مغلق معزول وسائد هوائية كمية التحرك"),
+    ("فيزياء – الشغل والطاقة والآلات", "شغل قدرة طاقة حركية طاقة وضع آلات فائدة ميكانيكية كفاءة"),
+    ("فيزياء – الطاقة وحفظها", "طاقة حركية طاقة وضع حفظ الطاقة ميكانيكية"),
+    ("فيزياء – الحركة الدورانية", "عزم سرعة زاوية تسارع زاوي دوران زاوية"),
+    ("فيزياء – الجاذبية", "جاذبية جذب كوني كبلر قمر اصطناعي مدار"),
+    ("فيزياء – الاحتكاك والقوى", "احتكاك قوة نيوتن وزن تسارع"),
+    ("أحياء – الفقاريات واللافقاريات", "فقاريات لافقاريات أسماك برمائيات زواحف طيور ثدييات حشرات رخويات"),
+    ("أحياء – الخلية", "خلية خلايا نواة غشاء سيتوبلازم ميتوكندريا"),
+    ("أحياء – النبات والتمثيل الضوئي", "تمثيل ضوئي نبات نباتات بلاستيدات بناء ضوئي"),
+    ("كيمياء – الذرة والعناصر", "ذرة عنصر عناصر دوري إلكترون بروتون"),
+]
+
+
+def detect_topic(query):
+    """أقرب مادة/درس من كلمات السؤال (بعد التصحيح الإملائي)، أو '' إن لم يتضح."""
+    q = set(correct_query(query).split())
+    best, score = "", 0
+    for topic, keys in _TOPIC_HINTS:
+        # مطابقة تتحمل اللواحق: زخمها/كتلتها/سرعتها تُحسب على زخم/كتلة/سرعة
+        s = sum(1 for k in norm(keys).split()
+                if any(w == k or w == "ال" + k or (len(k) >= 3 and w.startswith(k)) for w in q))
+        if s > score:
+            best, score = topic, s
+    return best if score else ""
+
+
+def clean_history(history):
+    """سياق محادثة خفيف وآمن: آخر سؤال وجواب فقط، بحد طول صارم، دون تخزين دائم."""
+    if not history:
+        return ""
+    h = str(history).strip()[:1200]
+    return h
+
+def _ctx_block(query, history=""):
+    kind = classify_request(query)
+    out = f"نوع الطلب (مصنّف محلياً): {kind}. أجب بالشكل المناسب لهذا النوع مباشرة.\n"
+    fixed = correct_query(query)
+    if fixed and fixed != norm(query):
+        out += f"صياغة السؤال بعد تصحيح إملائي محلي (للفهم والبحث فقط): {fixed}\n"
+    h = clean_history(history)
+    topic = detect_topic((h[-300:] + " " + query) if (h and is_followup_ref(query)) else query)
+    if topic:
+        out += f"المادة/الدرس المحتمل (مكتشف محلياً): {topic}. ضيّق إجابتك وبحثك في هذا الدرس ما لم تدل الصفحات على غيره.\n"
+    if h:
+        out += ("سياق المحادثة السابق (آخر سؤال وجواب فقط، للربط إذا قال الطالب: والمثال؟/اشرحها أكثر/طيب والقانون؟؛ "
+                f"لا تعتبره مصدراً للمعلومة، المصدر هو الكتاب المرفق): {h}\n")
+        if is_followup_ref(query):
+            out += ("سؤال الطالب الحالي إشارة مختصرة (ذي/هذا/نفسه/كمل/ليش/كيف يعني) تعود على السياق السابق؛ "
+                    "اربطها بآخر سؤال وجواب وأجب عنها مباشرة دون سؤال توضيح.\n")
+    elif needs_context(query):
+        out += ("سؤال الطالب إشارة مختصرة بلا سياق سابق وبلا موضوع؛ لا تخمّن، اسأل سؤال توضيح واحداً قصيراً "
+                "بخيارين واضحين، واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً.\n")
+    return out
 
 
 def _stem(w):
@@ -593,7 +820,7 @@ def call_claude(pages, instructions, max_tokens, model=None):
     return "".join(b.text for b in resp.content if b.type == "text").strip()
 
 
-def call_gemini(model, pages, instructions, max_tokens):
+def call_gemini(model, pages, instructions, max_tokens, think_level="low"):
     contents = []
     for p in pages:
         contents.append(p["label"])
@@ -615,7 +842,7 @@ def call_gemini(model, pages, instructions, max_tokens):
         return (r.text or "").strip()
 
     try:
-        return go(_think_cfg(model))
+        return go(_think_cfg(model, think_level))
     except Exception as e:
         if "think" in str(e).lower():       # بعض الموديلات لا تدعم إعداد التفكير
             return go(None)
@@ -630,7 +857,7 @@ def _note_ai_error(provider, model, e):
     del LAST_AI_ERRORS[:-10]
 
 
-def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDGE_SECONDS):
+def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDGE_SECONDS, hard=False):
     """يشغّل الموديل الأول؛ إذا تأخر أكثر من `hedge` ثانية يطلق الموديل التالي بالتوازي
     ويأخذ أول رد صالح. هذا يلغي انتظار المهلة الطويلة عند بطء مزوّد واحد."""
     attempts = []
@@ -642,6 +869,13 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
         attempts += [("claude", m) for m in CLAUDE_FALLBACKS]
     if prefer == "gemini":
         attempts.sort(key=lambda a: 0 if a[0] == "gemini" else 1)
+    if hard and gemini_client:
+        # مسألة/مقارنة/جدول: قدّم أقوى موديل Gemini متاح فعلياً في القائمة (pro إن وُجد)؛
+        # لا نخترع أسماء موديلات، الترتيب من القائمة المكتشفة/المضبوطة فقط.
+        gem = [a for a in attempts if a[0] == "gemini"]
+        pro = [a for a in gem if "-pro" in a[1]]
+        if pro:
+            attempts = pro + [a for a in attempts if a not in pro]
     if not attempts:
         raise AIUnavailable("لم يتم ضبط مفتاح: أضف ANTHROPIC_API_KEY أو GEMINI_API_KEY في إعدادات Render.",
                             status=500, retry=False)
@@ -653,14 +887,14 @@ def run_models(pages, make_instructions, prefer=None, max_tokens=600, hedge=HEDG
         for i in range(2):
             try:
                 raw = (call_claude(pages, instructions, max_tokens, model) if provider == "claude"
-                       else call_gemini(model, pages, instructions, max_tokens))
+                       else call_gemini(model, pages, instructions, max_tokens, "medium" if hard else "low"))
                 return (raw, provider) if raw else None
             except Exception as e:
                 print(f"[AI] {provider}/{model} attempt {i + 1}: {type(e).__name__}: {str(e)[:200]}")
                 _note_ai_error(provider, model, e)
                 errs.append(f"{provider}/{model}: {type(e).__name__}: {str(e)[:140]}")
                 if i == 0 and _is_transient(e):
-                    time.sleep(0.8)
+                    time.sleep(0.4)   # إعادة سريعة واحدة عند خطأ عابر
                     continue
                 return None
         return None
@@ -696,8 +930,9 @@ def parse_reply(raw, page_indices):
     answer = (raw[:first.start()] if first else raw).strip().replace("**", "").replace("__", "")
     page_idx = page_indices[0]
     m = re.search(r"(?m)^\s*PAGE\s*:\s*(\d+)", raw)
-    if m and (int(m.group(1)) - 1) in page_indices:
-        page_idx = int(m.group(1)) - 1
+    if m:
+        # PAGE: 0 يعني سؤال توضيح أو معلومة غير موجودة بالكتاب: لا تعرض أي صفحة
+        page_idx = int(m.group(1)) - 1 if (int(m.group(1)) - 1) in page_indices else None
     printed = None
     m = re.search(r"(?m)^\s*PRINTED_PAGE\s*:\s*(\d+)", raw)
     if m and int(m.group(1)) > 0:
@@ -731,28 +966,47 @@ def to_pixel_boxes(boxes, provider, w, h):
     return out
 
 
-TAIL = ("قواعد الإجابة:\n"
+TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
+        "0) قد يكتب الطالب بلهجة عامية أو بصياغة مختصرة أو بأخطاء إملائية، مثل (ايش هو حفظ الكتله) أو (عطني قانون الزخم). "
+        "افهم المقصود بنفسك وحوّله داخلياً إلى مصطلحات الكتاب الفصحى، ولا تطلب منه إعادة الصياغة ولا تصحح له لغته. "
+        "ثم صنّف طلبه داخلياً إلى نوع واحد: تعريف، قانون، مسألة حسابية، مقارنة، جدول قوانين، سؤال اختبار، تلخيص، أو شرح مثال، "
+        "وأجب بالشكل المناسب لنوعه كما في القواعد التالية. افهمها وهي طايرة كما في الأمثلة التالية "
+        "(الأمثلة لطريقة الفهم فقط، لا تنقل أي معلومة منها؛ مصدر المعلومة هو الكتاب المرفق وحده):\n"
+        "«ايش هو حفظ الكتله» = تعريف: ابحث بمصطلح الكتاب (النظام المغلق لا يكتسب كتلة ولا يفقدها) وأجب بتعريفه وصفحة الكتاب.\n"
+        "«عطني قانون الزخن» = قانون الزخم: الاسم والقانون بالرموز كما في الكتاب ووحدة القياس ورقم الصفحة.\n"
+        "«سياره كتلتها 1000 وسرعتها 20 كم زخمها» = مسألة: معطيات وقانون وخطوات وناتج بوحدته.\n"
+        "«وش الفرق بين الدفع والزخم» = مقارنة في جدول نصي من الكتاب فقط.\n"
+        "«جدول قوانين الفصل ذا» = جدول بالأعمدة الأربعة: اسم القانون، القانون بالرموز، وحدة القياس، رقم الصفحة.\n"
+        "«اختبرني بالطاقه» = سؤال اختبار نسخ ولصق مع خياراته أ) ب) ج) د) داخل كتلة واحدة.\n"
+        "«والمثال؟» أو «كمل» أو «ذي ليش؟» = تابع لآخر سؤال وجواب في السياق: اشرح مثال ذلك الدرس أو سببه من الكتاب.\n"
+        "«ليش؟» بلا سياق سابق وبلا موضوع = لا تخمّن؛ اسأل توضيحاً واحداً قصيراً بخيارين واضحين.\n"
         "1) اقرأ كل الصفحات المرفقة أولاً، واختر الصفحة التي فيها الإجابة الفعلية (تعريف أو نص قانون أو شرح أو حل). "
         "تجاهل صفحات الأهداف والمفردات والفهارس إذا وُجد شرح أوضح في صفحة أخرى.\n"
         "2) أجب من الكتاب المرفق فقط: لا تخترع معلومة ولا تعريفاً ولا قانوناً ولا رقم صفحة، "
         "ولا تنسب إلى الكتاب أي كلام غير موجود بنص صريح في الصفحات المرفقة. "
         "إذا وُجدت الإجابة في الكتاب فاذكر رقم الصفحة المطبوع على الصفحة نفسها داخل إجابتك بصيغة (صفحة كذا)، "
         "وإذا لم يظهر الرقم المطبوع فلا تخمّنه واكتب PRINTED_PAGE: 0 في الأسطر الأخيرة.\n"
-        "3) ابدأ بالجواب المباشر الدقيق في جملة أو جملتين، ثم أضف شرحاً مبسطاً قصيراً كأنك معلم (حتى خمس جمل). "
-        "وإذا كان السؤال مسألة حسابية فاعرض خطوات الحل مرتبة خطوة خطوة، واختم بالناتج النهائي مع وحدة القياس.\n"
+        "3) أشكال الإجابة بحسب نوع الطلب: "
+        "التعريف: ابدأ بتعريف الكتاب القصير كما هو ثم اشرحه بجملة أو جملتين مبسطتين. "
+        "القانون: اكتب اسم القانون ثم القانون بالرموز كما ورد في الكتاب تماماً ثم وحدة القياس ثم رقم الصفحة، واشرح معنى كل رمز باختصار إن ظهر في الكتاب. "
+        "المسألة الحسابية: اعرض المعطيات والقانون المستخدم ثم خطوات الحل مرتبة خطوة خطوة، واختم بالناتج النهائي مع وحدة القياس. "
+        "المقارنة: اعرضها في جدول نصي، كل وجه مقارنة في سطر مستقل والأعمدة مفصولة بعلامة |، ولا تضف وجهاً غير موجود في الكتاب. "
+        "جدول القوانين: بأعمدة مرتبة بهذا الترتيب: اسم القانون، القانون بالرموز، وحدة القياس، رقم الصفحة؛ كل قانون في سطر مستقل والأعمدة مفصولة بعلامة |، "
+        "والقانون بالرموز كما ورد في الكتاب تماماً، وإذا لم توجد وحدة قياس فاكتب في خانة الوحدة: لا توجد وحدة، ولا تضف قانوناً غير موجود في الصفحات المرفقة. "
+        "سؤال الاختبار أو الاختيار من متعدد: اكتبه بصيغة قابلة للنسخ واللصق، السؤال وخياراته كلها داخل كتلة نصية واحدة متصلة، "
+        "كل خيار في سطر مستقل مرقماً بأ) ب) ج) د)، ولا تكتب الإجابة الصحيحة داخل الكتلة نفسها إلا إذا طلبها الطالب صراحة. "
+        "التلخيص: نقاط قصيرة مرتبة من الكتاب فقط دون أي معلومة من خارجه. "
+        "شرح المثال: اشرح مثال الكتاب نفسه خطوة خطوة بنفس أرقامه، ولا تخترع مثالاً جديداً بأرقام من عندك. "
+        "وفي كل الأنواع ابدأ بالجواب المباشر الدقيق قبل الشرح.\n"
         "4) التزم بنص الكتاب ومصطلحاته العلمية عند الاقتباس، واجعل EXACT_TEXT منسوخاً حرفياً من الكتاب كما هو، "
         "بدون إعادة صياغة أو تغيير أي كلمة أو رقم أو رمز فيه.\n"
-        "5) إذا طلب الطالب جدول قوانين فاعرضه بأعمدة مرتبة بهذا الترتيب: اسم القانون، القانون بالرموز، وحدة القياس، رقم الصفحة. "
-        "اكتب كل قانون في سطر مستقل وافصل بين الأعمدة بعلامة |، واكتب القانون بالرموز كما ورد في الكتاب تماماً، "
-        "وإذا لم توجد وحدة قياس للقانون فاكتب في خانة الوحدة: لا توجد وحدة. "
-        "لا تضف إلى الجدول أي قانون غير موجود في الصفحات المرفقة.\n"
-        "6) إذا طلب الطالب سؤال اختبار أو سؤال اختيار من متعدد فاكتبه بصيغة قابلة للنسخ واللصق: "
-        "السؤال وخياراته كلها داخل كتلة نصية واحدة متصلة، كل خيار في سطر مستقل مرقماً بأ) ب) ج) د)، "
-        "ولا تكتب الإجابة الصحيحة داخل الكتلة نفسها إلا إذا طلبها الطالب صراحة.\n"
-        "7) إذا لم تجد الإجابة بنص صريح في الصفحات المرفقة فابدأ أول سطر بعبارة صريحة: "
+        "5) إذا كان طلب الطالب غامضاً جداً بحيث لا يمكن فهم مقصوده ولا تصنيفه (كلمة واحدة مبهمة أو طلب ناقص لا يحدد موضوعاً)، "
+        "فلا تخمّن ولا تخترع صفحة؛ اسأله سؤال توضيح واحداً قصيراً فقط يعرض عليه خيارين واضحين إن أمكن، "
+        "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً. أما إذا أمكن فهم المقصود ولو بصياغة عامية فأجب مباشرة دون سؤال توضيح.\n"
+        "6) إذا لم تجد الإجابة بنص صريح في الصفحات المرفقة فابدأ أول سطر بعبارة صريحة: "
         "(هذه المعلومة غير موجودة بنص صريح في صفحات الكتاب المرفقة)، ثم أجب باختصار من معرفتك العامة مع عبارة (من خارج الكتاب)، "
         "واجعل PAGE: 0 وPRINTED_PAGE: 0 واترك EXACT_TEXT فارغاً، ولا تذكر أي رقم صفحة.\n"
-        "8) اكتب نصاً عادياً بدون Markdown وبالعربية الفصحى المبسطة.\n"
+        "7) اكتب نصاً عادياً بدون Markdown وبالعربية الفصحى المبسطة.\n"
         "بعد الإجابة أضف الأسطر التالية بالضبط، كل واحد في سطر مستقل:\n")
 
 
@@ -760,26 +1014,26 @@ def _ref_block(ref):
     return (f"مرجع من بحث الإنترنت (للاسترشاد والتحقق فقط، والأولوية لما هو مكتوب في الكتاب): {ref}\n" if ref else "")
 
 
-def text_instructions(query, ref=""):
-    return (f"أنت معلم خبير ودقيق في المناهج الدراسية. سؤال الطالب: '{query}'.\n" + _ref_block(ref) +
+def text_instructions(query, ref="", history=""):
+    return (f"أنت معلم خبير ودقيق في المناهج الدراسية. سؤال الطالب: '{query}'.\n" + _ctx_block(query, history) + _ref_block(ref) +
             "المرفق نصوص صفحات من الكتاب، وكل صفحة بعنوان يبيّن رقمها.\n" + TAIL +
             "PAGE: رقم الصفحة كما في عنوانها (أو 0 إذا لم تجد الإجابة في الصفحات)\n"
             "PRINTED_PAGE: الرقم المطبوع على الصفحة إن ظهر في نصها، وإلا 0\n"
-            "EXACT_TEXT: الجملة القصيرة (حتى 25 كلمة) من الكتاب التي تحتوي الإجابة، منسوخة حرفياً من النص كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
+            "EXACT_TEXT: جملة واحدة قصيرة فقط (حتى 20 كلمة) من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً من النص كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
 
 
-def image_instructions(query, provider, ref=""):
+def image_instructions(query, provider, ref="", history=""):
     if provider == "gemini":
         boxes = ("BOXES: مصفوفة JSON من المستطيلات [ymin,xmin,ymax,xmax] بإحداثيات من 0 إلى 1000 على صورة تلك الصفحة، "
-                 "مستطيل لكل سطر من سطور الجملة التي فيها الإجابة، مثال: [[300,150,330,700]]. إذا لم تجد اكتب []\n")
+                 "مستطيل واحد لكل سطر من سطور جملة الإجابة فقط (لا الفقرة كلها)، مثال: [[300,150,330,700]]. إذا لم تجد اكتب []\n")
     else:
         boxes = ("BOXES: مصفوفة JSON من المستطيلات [x0,y0,x1,y1] بالبكسل على صورة تلك الصفحة (0,0 أعلى اليسار)، "
-                 "مستطيل لكل سطر من سطور الجملة التي فيها الإجابة، مثال: [[80,300,500,324]]. إذا لم تجد اكتب []\n")
-    return (f"أنت معلم خبير ودقيق في المناهج الدراسية. سؤال الطالب: '{query}'.\n" + _ref_block(ref) +
+                 "مستطيل واحد لكل سطر من سطور جملة الإجابة فقط (لا الفقرة كلها)، مثال: [[80,300,500,324]]. إذا لم تجد اكتب []\n")
+    return (f"أنت معلم خبير ودقيق في المناهج الدراسية. سؤال الطالب: '{query}'.\n" + _ctx_block(query, history) + _ref_block(ref) +
             "المرفق صفحات من الكتاب (صور أو نصوص)، وكل صفحة بعنوان يبيّن رقمها.\n" + TAIL +
             "PAGE: رقم الصفحة المرفقة كما في عنوانها (أو 0)\n"
             "PRINTED_PAGE: الرقم المطبوع على الصفحة نفسها (غالباً أسفلها) أو 0\n" + boxes +
-            "EXACT_TEXT: الجملة الدقيقة من الكتاب التي تحتوي الإجابة، منسوخة حرفياً كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
+            "EXACT_TEXT: جملة واحدة قصيرة فقط من الكتاب تحتوي الإجابة مباشرة، لا فقرة كاملة ولا سطراً مجاوراً، منسوخة حرفياً كما هي بدون أي تغيير (اتركه فارغاً إذا PAGE: 0)")
 
 
 def render_jpeg(page, dpi, max_side=1600, quality=75, max_bytes=3_500_000):
@@ -800,15 +1054,35 @@ def render_jpeg(page, dpi, max_side=1600, quality=75, max_bytes=3_500_000):
             z *= 0.75
 
 
+def _merge_rects(rects, page_rect):
+    """يدمج المستطيلات المتداخلة/المتقاربة على نفس السطر حتى لا تظهر خطوطاً مخططة كالباركود."""
+    rs = []
+    for r in rects or []:
+        r = fitz.Rect(r) & page_rect
+        if not r.is_empty and r.width > 2 and r.height > 2:
+            rs.append(r)
+    rs.sort(key=lambda r: (round(r.y0 / 6), r.x0))
+    merged = []
+    for r in rs:
+        placed = False
+        for i, m in enumerate(merged):
+            same_line = abs(m.y0 - r.y0) < max(m.height, r.height) * 0.7
+            close = r.x0 <= m.x1 + 14 and m.x0 <= r.x1 + 14
+            if same_line and close:
+                merged[i] = m | r
+                placed = True
+                break
+        if not placed:
+            merged.append(r)
+    return merged[:6]   # جملة الإجابة فقط: بضعة أسطر كحد أقصى، لا فقرة كاملة
+
 def render_page(doc, page_num, rects):
     page = doc[page_num]
-    for r in rects:
-        r = fitz.Rect(r) & page.rect
-        if r.is_empty:
-            continue
-        r = r + (-1.5, -1.5, 1.5, 1.5)
-        # تحديد أحمر واضح على الصفحة الكاملة: تظليل أحمر شفاف خفيف + إطار أحمر
-        page.draw_rect(r, color=(1, 0, 0), fill=(1, 0, 0), fill_opacity=0.18, width=2, overlay=True)
+    for r in _merge_rects(rects, page.rect):
+        r = r + (-2, -1.5, 2, 1.5)
+        # إطار أحمر رفيع فقط حول سطر جملة الإجابة، دون أي تعبئة تخفي النص.
+        # التظليل الأصفر الموجود أصلاً في الكتاب لا يُمسّ.
+        page.draw_rect(r, color=(1, 0, 0), fill=None, width=1.4, overlay=True)
     jpg = render_jpeg(page, DISPLAY_DPI, max_side=1800, quality=80)[0]
     return "data:image/jpeg;base64," + base64.b64encode(jpg).decode()
 
@@ -891,13 +1165,21 @@ def local_snippet(page, toks, span=2):
 def locate_local(path, key, query):
     """بحث محلي فوري بدون ذكاء اصطناعي: رقم الصفحة المحتملة + تظليل (يُستبدل بإجابة الذكاء الاصطناعي)."""
     idx = get_index(path, key)
-    cands, best = rank_pages(idx.norm, query, top_n=3)
+    local_terms = local_search_terms(query)
+    topic = detect_topic(query)
+    if topic:
+        local_terms = (local_terms + " " + topic).strip()
+    cands, best = rank_pages(idx.norm, correct_query(query), top_n=3)
+    if local_terms:
+        lc, lb = rank_pages(idx.norm, local_terms, top_n=3)
+        if lc:
+            cands, best = rrf([cands, lc])[:3] if cands else lc, max(best, lb)
     if not cands or best <= 0:
         return {"found": False}
     doc = fitz.open(path)
     try:
         pi = cands[0]
-        text, rects = local_snippet(doc[pi], query_tokens(query))
+        text, rects = local_snippet(doc[pi], query_tokens(query + " " + local_terms))
         if text_is_broken(doc[pi].get_text("text")):
             text = ""
         return {"found": True, "page_number": pi + 1, "pdf_page": pi + 1, "snippet": text,
@@ -920,17 +1202,21 @@ def local_fallback(doc, pi, toks):
 _WEB_POOL = ThreadPoolExecutor(max_workers=4)
 _WEB_CACHE = OrderedDict()
 AI_STATUS = {"selftest": [], "at": None}
-WEB_PROMPT = ("أنت باحث تعليمي. ابحث في الإنترنت (في مصادر موثوقة) عن الإجابة الدقيقة لسؤال طالب في المنهج السعودي، "
-              "ثم أجب بهذا الشكل بالضبط:\n"
+WEB_PROMPT = ("أنت باحث تعليمي. قد يكتب الطالب بلهجة عامية أو بصياغة مختصرة أو بأخطاء إملائية؛ "
+              "افهم مقصوده أولاً وحوّله داخلياً إلى مصطلحات المنهج الفصحى، ثم ابحث في الإنترنت (في مصادر موثوقة) "
+              "عن الإجابة الدقيقة لسؤاله في المنهج السعودي، وأجب بهذا الشكل بالضبط:\n"
               "ANSWER: الإجابة الدقيقة بالعربية في جملتين إلى أربع جمل\n"
-              "TERMS: من 8 إلى 12 مصطلحاً وعبارة بالعربية الفصحى كما قد تظهر في نص الكتاب المدرسي، مفصولة بفواصل\n"
+              "TERMS: من 10 إلى 14 مصطلحاً وعبارة كما قد تظهر في نص الكتاب المدرسي، مفصولة بفواصل، تشمل: "
+              "المصطلح الفصيح الرسمي، ومرادفاته، وصيغتي المفرد والجمع، واسم القانون أو التعريف كما يرد في الكتاب، "
+              "وصيغة القانون بالرموز إن وُجدت، وكلمات مفتاحية من الشرح نفسه؛ ولا تكرر كلمات الطالب العامية كما هي\n"
               "سؤال الطالب: ")
 
 
-def _think_cfg(model):
+def _think_cfg(model, level="low"):
+    # low للأسئلة العادية (سرعة)، medium للمسائل/المقارنات/الجداول (ذكاء)؛ GEMINI_THINKING إن ضُبط يغلب
     if model.startswith("gemini-2"):
         return types.ThinkingConfig(thinking_budget=0)
-    return types.ThinkingConfig(thinking_level=os.environ.get("GEMINI_THINKING", "low"))
+    return types.ThinkingConfig(thinking_level=os.environ.get("GEMINI_THINKING") or level)
 
 
 def _web_gemini(query):
@@ -968,7 +1254,7 @@ def web_reference(query):
             t = re.search(r"TERMS\s*:\s*(.+)$", raw, re.S)
             ans = (a.group(1).strip() if a else raw.strip())[:900]
             terms = [x.strip() for x in re.split(r"[،,\n]", t.group(1))] if t else []
-            terms = [x for x in terms if x][:14]
+            terms = [x for x in terms if x][:16]
             if ans:
                 _WEB_CACHE[ck] = (ans, terms)
                 while len(_WEB_CACHE) > 80:
@@ -1034,38 +1320,67 @@ def expand_query(query):
     try:
         pages = [{"label": "[سؤال طالب]", "text": query}]
         raw, _ = run_models(
-            pages, lambda p: ("هذا سؤال طالب عن كتاب مدرسي سعودي وقد يكون بلهجة عامية. اكتب من 6 إلى 10 كلمات مفتاحية فصيحة "
-                              "ومصطلحات علمية ومرادفات قد ترد في نص الدرس، مفصولة بمسافات فقط وبدون أي شرح."),
-            max_tokens=60, hedge=3.0)
+            pages, lambda p: ("هذا سؤال طالب عن كتاب مدرسي سعودي، وقد يكون بلهجة عامية أو مختصراً أو فيه أخطاء إملائية. "
+                              "افهم مقصوده واكتب من 8 إلى 12 كلمة مفتاحية فصيحة ومصطلحات علمية ومرادفات قد ترد في نص الدرس، "
+                              "تشمل المفرد والجمع واسم القانون أو التعريف الرسمي، مفصولة بمسافات فقط وبدون أي شرح."),
+            max_tokens=80, hedge=3.0)
         return raw.strip()[:200]
     except Exception:
         return ""
 
 
-def answer_question(path, key, query):
+def answer_question(path, key, query, history=""):
     idx = get_index(path, key)
     n_pages = len(idx.norm)
     small = n_pages <= SMALL_DOC        # ملف صغير (حتى صفحة واحدة): الموديل يقرأ كل صفحاته مباشرة
-    fut = _WEB_POOL.submit(web_reference, query) if (WEB_SEARCH and not small) else None
+    hist = clean_history(history)
+    if needs_context(query) and not hist:
+        # إشارة بلا سياق وبلا موضوع: توضيح واحد بخيارين فوراً، دون بحث أو انتظار أو تخمين صفحة
+        return {"page_number": None, "pdf_page": None, "highlight": "", "page_image": None, "note": None,
+                "answer": "تقصد أي وحدة؟ أ) شرح آخر درس سألت عنه، أو ب) اكتب اسم الدرس أو القانون وأجيبه لك من الكتاب على طول.",
+                "verified": False, "_cache": False}
+    followup = bool(hist) and (len(norm(query).split()) <= 4 or is_followup_ref(query))
+    search_query = (hist[-300:] + " " + query) if followup else query
+    search_query = correct_query(search_query)   # تصحيح إملائي محلي قبل البحث والويب
+    fut = _WEB_POOL.submit(web_reference, search_query) if (WEB_SEARCH and not small) else None
     if not small:
         ensure_ocr(path, key, idx, wait=25)
     pct = 100 if small else idx.pct()
     note = None if pct >= 100 else f"جاري تجهيز الكتاب (تمت قراءة {pct}% من صفحاته). أعد السؤال بعد قليل لنتيجة أدق."
     ref, terms = "", []
-    if fut is not None:
+    local_terms = local_search_terms(search_query)   # مرادفات فصحى محلية لعامية الطالب وأخطائه
+    topic = detect_topic(search_query)
+    if topic:
+        local_terms = (local_terms + " " + topic).strip()   # تضييق الصفحات على المادة/الدرس المكتشف محلياً
+    # بحث محلي أولاً: إذا وُجدت صفحة قوية محلياً لا ننتظر بحث الويب إطلاقاً (أسرع طريق موثوق)
+    _pre_cands, _pre_best = ([], 0.0) if small else rank_pages(idx.norm, search_query + " " + local_terms, top_n=CAND_PAGES)
+    strong_local = bool(_pre_cands) and _pre_best >= 3.0
+    if fut is not None and not strong_local:
         try:
             ref, terms = fut.result(timeout=WEB_TIMEOUT)
         except Exception:
             ref, terms = "", []
-    toks = query_tokens(query + " " + " ".join(terms))
+    toks = query_tokens(search_query + " " + local_terms + " " + " ".join(terms))
     if small:
         cands = list(range(n_pages))
     else:
-        cands, best = rank_pages(idx.norm, query, top_n=CAND_PAGES)
+        cands, best = rank_pages(idx.norm, search_query, top_n=CAND_PAGES)
+        ranked = [cands] if cands else []
+        if local_terms:
+            lc, lb = rank_pages(idx.norm, local_terms, top_n=CAND_PAGES)
+            if lc:
+                ranked.append(lc)
+            best = max(best, lb)
         if terms:
             tc, tb = rank_pages(idx.norm, " ".join(terms), top_n=CAND_PAGES)
-            cands, best = rrf([cands, tc])[:CAND_PAGES], max(best, tb)
-        elif not cands:
+            if tc:
+                ranked.append(tc)
+            best = max(best, tb)
+        if len(ranked) > 1:
+            cands = rrf(ranked)[:CAND_PAGES]
+        elif ranked:
+            cands = ranked[0]
+        if not cands:
             extra = expand_query(query)
             if extra:
                 cands, best = rank_pages(idx.norm, query + " " + extra, top_n=CAND_PAGES)
@@ -1097,9 +1412,11 @@ def answer_question(path, key, query):
                 pages.append({"label": f"صفحة رقم {i + 1} (أبعاد الصورة: {pw}x{ph} بكسل):", "jpeg": jpg})
                 used.append(i)
                 imgs += 1
-        make = (lambda p: image_instructions(query, p, ref)) if dims else (lambda p: text_instructions(query, ref))
+        make = (lambda p: image_instructions(query, p, ref, hist)) if dims else (lambda p: text_instructions(query, ref, hist))
         try:
-            raw, provider = run_models(pages, make, max_tokens=650 if dims else 500)
+            kind = classify_request(query)
+            hard = kind in ("مسألة حسابية", "مقارنة", "جدول قوانين")
+            raw, provider = run_models(pages, make, max_tokens=900 if dims else 800, hard=hard)   # يكفي لجدول قوانين/تلخيص دون قطع
         except AIUnavailable:
             pi = 0 if small else cands[0]
             if doc[pi].get_text("text").strip():
@@ -1108,11 +1425,22 @@ def answer_question(path, key, query):
 
         answer, page_idx, printed, boxes, highlight = parse_reply(raw, used)
         rects = []
-        if highlight and page_idx not in dims:
-            rects = locate_rects(doc[page_idx], highlight)
-            if not rects:
+        if highlight and page_idx is not None:
+            # مطابقة الصفحة المعروضة مع النص المقتبس فعلياً: لا تعرض 74 إذا كانت الجملة في 75
+            found = {}
+            for pi in used:
+                if pi in dims:
+                    continue
+                rr = locate_rects(doc[pi], highlight)
+                if rr:
+                    found[pi] = rr
+            if found and page_idx not in found:
+                page_idx = next(iter(found))   # الصفحة التي تحتوي الجملة فعلياً
+                printed = None                 # لا تدّعِ رقماً مطبوعاً لصفحة أخرى
+            rects = found.get(page_idx, [])
+            if not rects and page_idx not in dims:
                 try:
-                    rects = list(doc[page_idx].search_for(highlight))
+                    rects = list(doc[page_idx].search_for(highlight))[:6]
                 except Exception:
                     rects = []
         if not rects and boxes and page_idx in dims:
@@ -1120,6 +1448,10 @@ def answer_question(path, key, query):
             k = 1.0 / z
             for b in to_pixel_boxes(boxes, provider, w, h):
                 rects.append(fitz.Rect(min(b[0], b[2]) * k, min(b[1], b[3]) * k, max(b[0], b[2]) * k, max(b[1], b[3]) * k))
+        if page_idx is None:   # سؤال توضيح أو معلومة غير موجودة بالكتاب: إجابة نصية دون صفحة
+            return {"page_number": None, "pdf_page": None,
+                    "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": "",
+                    "page_image": None, "note": note, "verified": bool(ref), "_cache": False}
         return {"page_number": printed if printed else page_idx + 1, "pdf_page": page_idx + 1,
                 "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": highlight,
                 "page_image": render_page(doc, page_idx, rects), "note": note, "verified": bool(ref),
@@ -1128,18 +1460,26 @@ def answer_question(path, key, query):
         doc.close()
 
 
-def cached_answer(path, key, query):
+_ANS_TTL = 6 * 3600   # كاش إجابات بذاكرة: 6 ساعات كحد أقصى
+def cached_answer(path, key, query, history=""):
+    hist = clean_history(history)
+    # سؤال متابعة قصير يعتمد على السياق: لا يُكاش كأنه سؤال مستقل
+    use_cache = not (hist and (len(norm(query).split()) <= 4 or is_followup_ref(query)))
     ck = (key, " ".join(query_tokens(query)) or norm(query))
-    with _ANS_LOCK:
-        if ck in _ANS_CACHE:
-            _ANS_CACHE.move_to_end(ck)
-            return _ANS_CACHE[ck]
-    result = answer_question(path, key, query)
-    cacheable = result.pop("_cache", False)
-    if cacheable:
+    if use_cache:
         with _ANS_LOCK:
-            _ANS_CACHE[ck] = result
-            while len(_ANS_CACHE) > 60:
+            hit = _ANS_CACHE.get(ck)
+            if hit and time.time() - hit[0] < _ANS_TTL:
+                _ANS_CACHE.move_to_end(ck)
+                return dict(hit[1])
+            if hit:
+                del _ANS_CACHE[ck]
+    result = answer_question(path, key, query, hist)
+    cacheable = result.pop("_cache", False)
+    if cacheable and use_cache:
+        with _ANS_LOCK:
+            _ANS_CACHE[ck] = (time.time(), dict(result))
+            while len(_ANS_CACHE) > 120:
                 _ANS_CACHE.popitem(last=False)
     return result
 
@@ -1430,14 +1770,14 @@ def api_book_pdf(code: str, solved: int = 0):
 
 
 @app.get("/api/search")
-def search_in_book(request: Request, book_code: str = Query(...), query: str = Query(..., min_length=2, max_length=300)):
+def search_in_book(request: Request, book_code: str = Query(...), query: str = Query(..., min_length=2, max_length=300), history: str = Query("", max_length=1200)):
     if not rate_ok(request, "ask", 20):
         return too_many()
     path = book_path(book_code)
     if not path:
         msg = "عذراً، الكتاب غير متوفر حالياً في المكتبة الرقمية."
         return JSONResponse(status_code=404, content={"error": msg, "error_ar": msg, "retry": False})
-    return respond(lambda: cached_answer(path, book_key(path), query))
+    return respond(lambda: cached_answer(path, book_key(path), query, history))
 
 
 @app.post("/api/custom/upload")
@@ -1462,7 +1802,7 @@ def custom_upload(request: Request, file: UploadFile = File(...)):
 
 
 @app.get("/api/custom/ask")
-def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(..., min_length=2, max_length=300)):
+def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(..., min_length=2, max_length=300), history: str = Query("", max_length=1200)):
     if not rate_ok(request, "ask", 20):
         return too_many()
     if not re.fullmatch(r"[0-9a-f]{40}", file_id):
@@ -1472,7 +1812,7 @@ def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(.
         msg = "انتهت صلاحية الملف المرفوع. أعد رفعه من فضلك."
         return JSONResponse(status_code=410, content={"error": msg, "error_ar": msg, "retry": False})
     os.utime(path, None)
-    return respond(lambda: cached_answer(path, file_id, query))
+    return respond(lambda: cached_answer(path, file_id, query, history))
 
 
 @app.get("/api/locate")
@@ -2049,7 +2389,7 @@ function showResult(d,o){
   if(!o.noscroll)$('out').scrollIntoView({behavior:'smooth',block:'start'});
 }
 function zoomImg(src){$('zimg').src=src;$('zoom').classList.add('on')}
-let runId=0;
+let runId=0,lastQA="";
 function localView(d,note){return {page_number:d.page_number,pdf_page:d.pdf_page,highlight:d.snippet,page_image:d.page_image,note:note}}
 async function runAsk(urlLocate,urlAsk){
   const my=++runId;lastRun=()=>runAsk(urlLocate,urlAsk);
@@ -2064,7 +2404,7 @@ async function runAsk(urlLocate,urlAsk){
     try{d=JSON.parse(txt)}catch(_){d={error_ar:t('errServer')}}
     if(my!==runId)return;
     done=true;clearInterval(timer);
-    if(r.ok)showResult(d,{noscroll:!!local});
+    if(r.ok){showResult(d,{noscroll:!!local});try{lastQA=("سؤال سابق: "+decodeURIComponent((urlAsk.split("query=")[1]||"").split("&")[0])+" | جواب سابق: "+(d.answer||"").slice(0,500)).slice(0,1100)}catch(_){}}
     else if(local)showResult(localView(local,t('aiFail')),{noscroll:true});
     else showError(d.error_ar||d.error||t('errServer'),d.retry!==false,d.detail);
   }catch(e){
@@ -2077,13 +2417,15 @@ async function runAsk(urlLocate,urlAsk){
 function doAsk(){
   const q=$('q').value.trim();if(!q){$('q').focus();return}
   const c=encodeURIComponent(Sub().code),qq=encodeURIComponent(q);
-  runAsk(`/api/locate?book_code=${c}&query=${qq}`,`/api/search?book_code=${c}&query=${qq}`);
+  const hh=lastQA?`&history=${encodeURIComponent(lastQA)}`:"";
+  runAsk(`/api/locate?book_code=${c}&query=${qq}`,`/api/search?book_code=${c}&query=${qq}${hh}`);
 }
 function doCustom(){
   if(!state.custom){$('f').click();return}
   const q=$('q').value.trim();if(!q){$('q').focus();return}
   const id=state.custom.id,qq=encodeURIComponent(q);
-  runAsk(`/api/custom/locate?file_id=${id}&query=${qq}`,`/api/custom/ask?file_id=${id}&query=${qq}`);
+  const hh=lastQA?`&history=${encodeURIComponent(lastQA)}`:"";
+  runAsk(`/api/custom/locate?file_id=${id}&query=${qq}`,`/api/custom/ask?file_id=${id}&query=${qq}${hh}`);
 }
 
 (async function init(){

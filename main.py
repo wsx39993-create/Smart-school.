@@ -1069,6 +1069,14 @@ def _trim_exact(exact_text, query=""):
         return (hits * 3 + distinct - 0.15 * len(ct) + idx * 0.01)
     chosen = max(enumerate(clauses), key=score)[1] if len(clauses) > 1 else clauses[0]
     words = chosen.split()
+    while words and norm(words[-1]) in {norm(w) for w in ("أما", "و", "ثم", "أو")}:
+        words.pop()
+    _markers = {norm(m) for m in ("ويسمى", "يسمى", "ويُسمى", "يوصف", "ينص", "وينص")}
+    for i in range(2, len(words) - 4):
+        if norm(words[i]) in _markers:
+            words = words[i:]
+            break
+    chosen = " ".join(words)
     if len(words) > 16:
         markers = {"ويسمى", "يسمى", "ويُسمى", "يوصف", "ينص", "وينص"}
         for i in range(2, len(words) - 4):
@@ -1432,6 +1440,7 @@ _ANSWER_FIX = [
     ("لا تكتسب كتلته", "لا يكتسب كتلة"), ("موزع", "معزول"),
     ("الجذب الكونيي", "الجذب الكوني"), ("الزخن", "الزخم"), ("الكتله", "الكتلة"),
     ("الخارجية تهمل", "الخارجية تُهمَل"), ("تهمل لعدم", "تُهمَل لعدم"), ("تهمل", "تُهمَل"),
+    ("تساوي صفرا", "تساوي صفرًا"), ("محتفظا", "محتفظًا"), ("محفوظا", "محفوظًا"), ("مساويا", "مساويًا"), ("ثابتا.", "ثابتًا."), ("صفرا.", "صفرًا."),
 ]
 
 
@@ -1527,7 +1536,7 @@ TAIL = ("افهم قصد الطالب أولاً ثم أجب:\n"
         "كل خيار في سطر مستقل مرقماً بأ) ب) ج) د)، ولا تكتب الإجابة الصحيحة داخل الكتلة نفسها إلا إذا طلبها الطالب صراحة. "
         "التلخيص: نقاط قصيرة مرتبة من الكتاب فقط دون أي معلومة من خارجه. "
         "شرح المثال: اشرح مثال الكتاب نفسه خطوة خطوة بنفس أرقامه، ولا تخترع مثالاً جديداً بأرقام من عندك. "
-        "وفي كل الأنواع ابدأ بالجواب المباشر الدقيق قبل الشرح.\n"
+        "وفي كل الأنواع ابدأ بالجواب المباشر الدقيق قبل الشرح. تنبيهات دقة إلزامية: النظام المغلق تعريفه الكتلة فقط (لا يكتسب كتلة ولا يفقدها) ولا تخلطه بالنظام المعزول (محصلة القوى الخارجية صفر)؛ وثابت الجذب الكوني اذكر رمزه G وقيمته ووحدته كما في الكتاب لا تعريفاً عاماً؛ وأي قانون اكتب نصه بالكلمات أولاً (ينص... على أن...) ثم القانون بالرموز ثم الوحدة ثم الصفحة، ولا تكتفِ بالمعادلة وحدها.\n"
         "4) التزم بنص الكتاب ومصطلحاته العلمية عند الاقتباس، واجعل EXACT_TEXT جملة عربية منسوخة حرفياً من الكتاب كما هي، لا معادلة ولا LaTeX أبداً (المعادلة تظهر في الإجابة فقط بصيغة $$...$$)، "
         "بدون إعادة صياغة أو تغيير أي كلمة أو رقم أو رمز فيه.\n"
         "5) إذا كان طلب الطالب غامضاً جداً بحيث لا يمكن فهم مقصوده ولا تصنيفه (كلمة واحدة مبهمة أو طلب ناقص لا يحدد موضوعاً)، "
@@ -1975,8 +1984,28 @@ def answer_question(path, key, query, history=""):
                 return local_fallback(doc, pi, toks)
             raise
         answer, page_idx, printed, boxes, highlight = parse_reply(raw, used)
-        # لا يُقال «غير موجود» إلا بعد بحث موسّع ثانٍ بكل المرادفات وصفحات أكثر وأقوى موديل
-        if page_idx is None and not small and ("غير موجود" in answer or "من خارج الكتاب" in answer):
+        # تحقق جودة صارم: أي خلل (غير موجود/خلط مصطلحين/ثابت بلا قيمة/قانون بلا نص/اقتباس مبتور) = إعادة محاولة بتصحيح صريح
+        def _issues(ans, pi, hl):
+            qn, an = norm(search_query), norm(ans)
+            iss = []
+            if pi is None and ("غير موجود" in ans or "من خارج الكتاب" in ans):
+                iss.append("قلت غير موجود؛ ابحث بكل المرادفات في كل الصفحات المرفقة، فالمعنى موجود غالباً بصياغة الكتاب (مثال: قانون حفظ الزخم نصه ينص قانون حفظ الزخم على أن زخم أي نظام مغلق ومعزول لا يتغير) وأجب منه مع الصفحة والتحديد")
+            if "المغلق" in qn and "المعزول" not in qn and "محصله القوى" in an:
+                iss.append("خلطت النظام المغلق بالمعزول؛ المغلق تعريفه الكتلة فقط: لا يكتسب كتلة ولا يفقدها، احذف محصلة القوى")
+            if "المعزول" in qn and "لا يكتسب كتله" in an:
+                iss.append("خلطت النظام المعزول بالمغلق؛ المعزول محصلة القوى الخارجية عليه تساوي صفرًا")
+            if "ثابت الجذب" in qn and pi is not None and not re.search(r"\d", ans):
+                iss.append("ثابت الجذب الكوني بلا قيمة؛ اذكر رمزه G وقيمته ووحدته كما في الكتاب")
+            if "قانون" in qn and pi is not None:
+                _words = re.findall(r"[\u0621-\u064A]{2,}", re.sub(r"\$\$.*?\$\$", "", ans, flags=re.S))
+                if len(_words) < 12 or "ينص" not in an:
+                    iss.append("القانون ناقص؛ اكتب نص القانون بالكلمات أولاً (ينص... على أن...) ثم القانون بالرموز ثم وحدة القياس ثم صفحة رقم")
+            _hlw = (hl or "").split()
+            if pi is not None and (not _hlw or norm(_hlw[0]) in {norm(w) for w in ("مع", "وعكسياً", "أما", "و")} or norm(_hlw[-1]) in {norm(w) for w in ("هو", "هي", "أما")}):
+                iss.append("EXACT_TEXT مبتور أو يبدأ/ينتهي بجزء من جملة مجاورة؛ انسخ جملة الإجابة كاملة وحدها من أولها لآخرها")
+            return iss
+        _iss = _issues(answer, page_idx, highlight)
+        if _iss:
             wide_q = search_query + " " + local_terms + " " + " ".join(terms)
             wc, _wb = rank_pages(idx.norm, wide_q, top_n=10, comp=comp)
             expanded = list(OrderedDict.fromkeys(wc + cands))
@@ -1984,16 +2013,17 @@ def answer_question(path, key, query, history=""):
                 for nb in (base - 1, base + 1):
                     if 0 <= nb < n_pages and nb not in expanded:
                         expanded.append(nb)
-            expanded = expanded[:8]
-            if expanded and expanded != cands:
+            expanded = expanded[:8] if not small else list(range(n_pages))
+            if expanded:
                 try:
                     raw2, provider2, used2, dims2 = attempt(expanded,
-                        "\nبحث موسّع ثانٍ: ابحث في كل الصفحات المرفقة وبكل مرادفات المصطلح وصيغه "
+                        "\nإعادة محاولة بعد فحص جودة فاشل، أصلح كل ما يلي ولا تكرر الخطأ: " + "؛ ".join(_iss) + ". "
+                        "ابحث في كل الصفحات المرفقة وبكل مرادفات المصطلح وصيغه "
                         "(ماهو/تعريف/ايش هو/وش يعني طلب واحد، وثابت الجذب الكوني = ثابت الجاذبية = G في قانون الجذب الكوني العام). "
-                        "إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة وEXACT_TEXT عربي حرفي، "
+                        "إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة وEXACT_TEXT عربي حرفي كامل، "
                         "ولا تقل غير موجود إلا إذا غاب المعنى نفسه عن كل الصفحات فعلاً.\n")
                     a2, pi2, pr2, b2, h2 = parse_reply(raw2, used2)
-                    if pi2 is not None:
+                    if pi2 is not None and len(_issues(a2, pi2, h2)) < len(_iss):
                         answer, page_idx, printed, boxes, highlight = a2, pi2, pr2, b2, h2
                         provider, used, dims = provider2, used2, dims2
                 except AIUnavailable:
@@ -2022,7 +2052,10 @@ def answer_question(path, key, query, history=""):
                 if len(_ht) >= 3 and sum(1 for t in _ht if t in norm(_t).replace(" ", "")) >= max(3, int(len(_ht) * 0.6 + 0.999)):
                     rects = _rr
         # اقتباس الموديل قصير/مشوه أو بلا تحديد: اشتق جملة التحديد من الصفحة نفسها
-        if page_idx is not None and (not rects or len((highlight or "").split()) < 5):
+        _hlw = (highlight or "").split()
+        _hl_bad = (not _hlw or norm(_hlw[0]) in {norm(w) for w in ("مع", "وعكسياً", "أما", "و")}
+                   or norm(_hlw[-1]) in {norm(w) for w in ("هو", "هي", "أما")})
+        if page_idx is not None and (not rects or len(_hlw) < 5 or _hl_bad):
             derived = _derive_highlight(doc[page_idx], search_query)
             if derived and derived != locate_text:
                 rr = locate_rects(doc[page_idx], derived, search_query)

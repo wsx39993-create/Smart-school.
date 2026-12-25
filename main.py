@@ -1695,6 +1695,7 @@ def fix_answer_spelling(text):
     out = re.sub(r"(?<![\u0621-\u064A])ألي(?![\u0621-\u064A])", "لأي", out)
     out = re.sub(r"(?<![\u0621-\u064A])(و?)(ثابتا|نظاما|مغلقا|معزولا|محفوظا|محتفظا|مقدارا|مضروبا|مساويا|عكسيا|طرديا|وفقا|تماما|أيضا|جدا)(?![\u0621-\u064A])",
                  lambda m: m.group(1) + m.group(2)[:-1] + "ًا", out)
+    out = re.sub(r"([\u0621-\u064A])\1ا(?![\u0621-\u064A])", r"\1ً\u0627", out)  # مقداررا/ثابتتا
     out = out.replace("صف را", "صفرًا").replace("تساوي صفرًاا", "تساوي صفرًا")
     out = re.sub(r"(?<![\u0621-\u064A])وتوم(?![\u0621-\u064A])", "وتقوم", out)
     out = re.sub(r"(كتلة[^.\n]{0,40}?)ثابتًا", r"\1ثابتة", out)
@@ -2016,6 +2017,12 @@ def local_fallback(doc, pi, toks):
         pi, text, rects = _dpi, derived, drects
     else:
         text, rects = local_snippet(doc[pi], toks)
+        if not rects:  # الصفحة المرشحة خاطئة: امسح كل الصفحات واختر الأعلى مطابقة
+            for _pi in range(len(doc)):
+                _t, _r = local_snippet(doc[_pi], toks)
+                if _r:
+                    pi, text, rects = _pi, _t, _r
+                    break
     if text_is_broken(doc[pi].get_text("text")):
         text = ""
     text = fix_answer_spelling(text)
@@ -2404,8 +2411,11 @@ def answer_question(path, key, query, history=""):
                 if rr:
                     found[pi] = rr
             if found and page_idx not in found:
-                page_idx = next(iter(found))
-                printed = None
+                _qt = [t for t in query_tokens(search_query) if len(t) >= 3 and t not in _COMMON]
+                _hn = norm(locate_text)
+                if not _qt or any(t in _hn for t in _qt):  # لا تبدّل لصفحة اقتباس لا يمت للسؤال
+                    page_idx = next(iter(found))
+                    printed = None
             rects = found.get(page_idx, [])
             if not rects and page_idx is not None:
                 _ht = [t for t in query_tokens(locate_text) if t not in _COMMON]
@@ -2427,6 +2437,14 @@ def answer_question(path, key, query, history=""):
             _t3, _rr3 = local_snippet(doc[page_idx], [t for t in query_tokens(search_query) if t not in _COMMON], span=2)
             if _rr3:
                 rects, highlight = _rr3, fix_answer_spelling(_t3)
+        if not rects and page_idx is not None:
+            _latin = [w.lower() for w in re.findall(r"[A-Za-z]{2,}", search_query + " " + answer)]
+            if _latin:
+                _t4, _rr4 = local_snippet(doc[page_idx], _latin, span=2)
+                if _rr4:
+                    rects, highlight = _rr4, fix_answer_spelling(_t4)
+        if rects and not highlight:
+            highlight = locate_text or ""
         if not rects and boxes and page_idx in dims:
             w, h, z = dims[page_idx]
             k = 1.0 / z
@@ -2465,6 +2483,10 @@ def answer_question(path, key, query, history=""):
             answer = answer.rstrip()
             if not re.search(r"صفحة رقم\s*:?\s*" + str(_shown_page) + r"\b", answer):
                 answer = answer + f"\nصفحة رقم {_shown_page}"
+        if re.search(r"example|مثال", query, re.I) and not re.search(r"example\s*:|مثال\s*[:：]", answer, re.I):
+            _ex = re.search(r"(?:Example|مثال)\s*[:：]\s*[^\n.]+\.?", doc[page_idx].get_text("text"), re.I)
+            if _ex:
+                answer = answer.rstrip() + "\n" + _ex.group(0).strip()
         answer = fix_answer_spelling(answer)
         return {"page_number": printed if printed else page_idx + 1, "pdf_page": page_idx + 1,
                 "answer": answer or "لم يتم العثور على إجابة واضحة.", "highlight": fix_answer_spelling(highlight),

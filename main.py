@@ -1691,14 +1691,17 @@ def fix_answer_spelling(text):
     out = re.sub(r"(?<![\u0621-\u064A])ال (?=[يت])", "لا ", out)
     out = out.replace("لألي", "لأي")
     out = re.sub(r"(?<![\u0621-\u064A])ألي(?![\u0621-\u064A])", "لأي", out)
-    out = re.sub(r"(?<![\u0621-\u064A])(و?)(ثابتا|مغلقا|معزولا|محفوظا|محتفظا|مقدارا|مضروبا|مساويا|عكسيا|طرديا|وفقا|تماما|أيضا|جدا)(?![\u0621-\u064A])",
+    out = re.sub(r"(?<![\u0621-\u064A])(و?)(ثابتا|نظاما|مغلقا|معزولا|محفوظا|محتفظا|مقدارا|مضروبا|مساويا|عكسيا|طرديا|وفقا|تماما|أيضا|جدا)(?![\u0621-\u064A])",
                  lambda m: m.group(1) + m.group(2)[:-1] + "ًا", out)
     out = out.replace("صف را", "صفرًا").replace("تساوي صفرًاا", "تساوي صفرًا")
+    out = re.sub(r"(?<![\u0621-\u064A])وتوم(?![\u0621-\u064A])", "وتقوم", out)
+    out = re.sub(r"(كتلة[^.\n]{0,40}?)ثابتًا", r"\1ثابتة", out)
+    out = out.replace("ثابتة وثابتة المقدار", "ثابتة المقدار")
     # وحدة متناقضة: وحدة مذكورة صراحة بالإجابة تغلب «لا توجد وحدة»، و«غير مذكورة» تصير الصياغة المعتمدة
+    out = re.sub(r"وحدة القياس:\s*[^\n]*مذكورة[^\n]*", "وحدة القياس: لا توجد وحدة", out)
     _um2 = re.search(r"وحدة قياس\S*\s+(?:هي\s+)?([^\n.،]{2,40})", out)
-    if _um2 and "لا توجد" not in _um2.group(1):
+    if _um2 and not any(k in _um2.group(1) for k in ("لا توجد", "مذكورة", "غير")):
         out = out.replace("وحدة القياس: لا توجد وحدة", "وحدة القياس: " + _um2.group(1).strip())
-    out = re.sub(r"وحدة القياس:\s*غير مذكورة[^\n.]*\.", "وحدة القياس: لا توجد وحدة", out)
     # قيمة علمية بصيغة عادية ^ تصبح رياضية كالكتاب (خارج $$ فقط)
     def _sci(m):
         return "$$" + m.group(1) + r" \times 10^{" + m.group(2) + "}$$"
@@ -1713,6 +1716,11 @@ def fix_answer_spelling(text):
     # لا تكرار لرقم الصفحة: قوس داخلي + سطر أخير = السطر الأخير وحده
     if re.search(r"(?m)^صفحة رقم\s*:?\s*\d+", out):
         out = re.sub(r"\s*\(صفحة\s*\d+\)", "", out)
+    out = re.sub(r"\s+(?:في|من|إلى|على)\s*\n(?=صفحة رقم)", "\n", out)
+    _pm = re.search(r"(?m)^صفحة رقم\s*:?\s*\d+\.?\s*$", out)
+    if _pm and _pm.end() < len(out.rstrip()):
+        _pline = _pm.group(0).strip()
+        out = (out[:_pm.start()] + out[_pm.end():]).rstrip() + "\n" + _pline
     out = re.sub(r"\n{3,}", "\n\n", out)
     return out
 
@@ -2298,29 +2306,31 @@ def answer_question(path, key, query, history=""):
                 iss.append("EXACT_TEXT مبتور أو مشوه أو جزء من جملة مجاورة؛ انسخ جملة الإجابة كاملة وحدها من أولها لآخرها حرفياً من الكتاب")
             return iss
         _iss = _issues(answer, page_idx, highlight)
-        if _iss:
-            wide_q = search_query + " " + local_terms + " " + " ".join(terms)
-            wc, _wb = rank_pages(idx.norm, wide_q, top_n=10, comp=comp)
-            expanded = list(OrderedDict.fromkeys(wc + cands))
-            for base in list(expanded[:3]):
-                for nb in (base - 1, base + 1):
-                    if 0 <= nb < n_pages and nb not in expanded:
-                        expanded.append(nb)
-            expanded = expanded[:8] if not small else list(range(n_pages))
-            if expanded:
-                try:
-                    raw2, provider2, used2, dims2 = attempt(expanded,
-                        "\nإعادة محاولة بعد فحص جودة فاشل، أصلح كل ما يلي ولا تكرر الخطأ: " + "؛ ".join(_iss) + ". "
-                        "ابحث في كل الصفحات المرفقة وبكل مرادفات المصطلح وصيغه "
-                        "(ماهو/تعريف/ايش هو/وش يعني/المصطلح وحده طلب واحد، والسؤال الوصفي بلا اسم يعني استنتاج المصطلح من الوصف). "
-                        "إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة وEXACT_TEXT عربي حرفي كامل، "
-                        "ولا تقل غير موجود إلا إذا غاب المعنى نفسه عن كل الصفحات فعلاً.\n")
-                    a2, pi2, pr2, b2, h2 = parse_reply(raw2, used2)
-                    if pi2 is not None and len(_issues(a2, pi2, h2)) < len(_iss):
-                        answer, page_idx, printed, boxes, highlight = a2, pi2, pr2, b2, h2
-                        provider, used, dims = provider2, used2, dims2
-                except AIUnavailable:
-                    pass
+        for _retry_round in range(2):
+         if _iss:
+             wide_q = search_query + " " + local_terms + " " + " ".join(terms)
+             wc, _wb = rank_pages(idx.norm, wide_q, top_n=10, comp=comp)
+             expanded = list(OrderedDict.fromkeys(wc + cands))
+             for base in list(expanded[:3]):
+                 for nb in (base - 1, base + 1):
+                     if 0 <= nb < n_pages and nb not in expanded:
+                         expanded.append(nb)
+             expanded = expanded[:8] if not small else list(range(n_pages))
+             if expanded:
+                 try:
+                     raw2, provider2, used2, dims2 = attempt(expanded,
+                         "\nإعادة محاولة بعد فحص جودة فاشل، أصلح كل ما يلي ولا تكرر الخطأ: " + "؛ ".join(_iss) + ". "
+                         "ابحث في كل الصفحات المرفقة وبكل مرادفات المصطلح وصيغه "
+                         "(ماهو/تعريف/ايش هو/وش يعني/المصطلح وحده طلب واحد، والسؤال الوصفي بلا اسم يعني استنتاج المصطلح من الوصف). "
+                         "إذا وُجد المعنى بأي صياغة فأجب من الكتاب مع الصفحة وEXACT_TEXT عربي حرفي كامل، "
+                         "ولا تقل غير موجود إلا إذا غاب المعنى نفسه عن كل الصفحات فعلاً.\n")
+                     a2, pi2, pr2, b2, h2 = parse_reply(raw2, used2)
+                     if pi2 is not None and len(_issues(a2, pi2, h2)) < len(_iss):
+                         answer, page_idx, printed, boxes, highlight = a2, pi2, pr2, b2, h2
+                         provider, used, dims = provider2, used2, dims2
+                 except AIUnavailable:
+                     pass
+         _iss = _issues(answer, page_idx, highlight)
         rects = []
         _page_vocab = set()
         for _pi in used:

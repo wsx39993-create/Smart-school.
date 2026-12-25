@@ -1691,8 +1691,19 @@ def fix_answer_spelling(text):
     out = re.sub(r"(?<![\u0621-\u064A])ال (?=[يت])", "لا ", out)
     out = out.replace("لألي", "لأي")
     out = re.sub(r"(?<![\u0621-\u064A])ألي(?![\u0621-\u064A])", "لأي", out)
-    out = re.sub(r"(?<![\u0621-\u064A])(ثابتا|مغلقا|معزولا|محفوظا|محتفظا|مقدارا|مضروبا|مساويا)(?![\u0621-\u064A])",
+    out = re.sub(r"(?<![\u0621-\u064A])(ثابتا|مغلقا|معزولا|محفوظا|محتفظا|مقدارا|مضروبا|مساويا|عكسيا|طرديا|وفقا|تماما|أيضا|جدا)(?![\u0621-\u064A])",
                  lambda m: m.group(1)[:-1] + "ًا", out)
+    out = out.replace("وويرمز", "ويرمز").replace("ووحدة", "ووحدة")
+    # كسور كالكتاب: (A/B) داخل معادلة تصبح كسراً فوق/تحت لا شرطة بسطر واحد
+    def _frac(m):
+        inner = re.sub(r"\(\s*([A-Za-z0-9_]+)\s*/\s*([A-Za-z0-9_]+)\s*\)",
+                       r"\\left(\\frac{\1}{\2}\\right)", m.group(1))
+        return "$$" + inner + "$$"
+    out = re.sub(r"\$\$(.+?)\$\$", _frac, out, flags=re.S)
+    # لا تكرار لرقم الصفحة: قوس داخلي + سطر أخير = السطر الأخير وحده
+    if re.search(r"(?m)^صفحة رقم\s*:?\s*\d+", out):
+        out = re.sub(r"\s*\(صفحة\s*\d+\)", "", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
     return out
 
 
@@ -2113,6 +2124,19 @@ def printed_page_of(page):
         if cands:
             cands.sort()
             return cands[0][1]
+        # احتياط عام: رقم وحيد في سطره البصري كاملاً (رقم صفحة مطبوع بلا نص مجاور)
+        lines = {}
+        for w in words:
+            lines.setdefault(round(((w[1] + w[3]) / 2) / 6), []).append(w)
+        solo = []
+        for ws in lines.values():
+            if len(ws) == 1:
+                t = unicodedata.normalize("NFKC", ws[0][4]).strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+                if t.isdigit() and 1 <= int(t) <= 999:
+                    solo.append((((ws[0][1] + ws[0][3]) / 2 / H), int(t)))
+        if solo:
+            solo.sort(reverse=True)  # الأقرب لأسفل الصفحة
+            return solo[0][1]
     except Exception:
         pass
     return None

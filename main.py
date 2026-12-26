@@ -3727,6 +3727,16 @@ function render(){
   if(state.view==='lessons')loadLessons();
 }
 
+document.addEventListener('click',e=>{
+  const a=e.target.closest('a[href*="youtube.com"]');if(!a)return;
+  if(!/iPhone|iPad|iPod|Android/i.test(navigator.userAgent))return;
+  e.preventDefault();
+  const u=new URL(a.href);
+  const app='youtube://'+u.pathname.replace(/^\//,'')+u.search;
+  const t0=Date.now();
+  location.href=app;
+  setTimeout(()=>{if(!document.hidden&&Date.now()-t0<2500)location.href=a.href},1400);
+});
 let timer=null,lastRun=null;
 function loading(){
   const m=[t('l1'),t('l2'),t('l3')];let i=0;

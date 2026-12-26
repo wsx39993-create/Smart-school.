@@ -290,6 +290,163 @@ def all_codes():
             for slug, _, _ in subjects_for(st["key"], y, tn, ov)}
 
 
+# ═════════════════════════ دروس المادة وشرح عين ═════════════════════════
+# كل مادة لها قائمة دروس: من lessons.json (تعديل لوحة الإدارة) أو قائمة مدمجة
+# أو فهرس الكتاب المرفوع نفسه. الضغط على الدرس يحوّل لبحثه داخل قناة عين.
+LESSONS_SEED = {
+    "s2_t1_physics": [
+        "1-1 حركة الكواكب والجاذبية", "1-2 استخدام قانون الجذب الكوني",
+        "2-1 وصف الحركة الدورانية", "2-2 ديناميكا الحركة الدورانية", "2-3 الاتزان",
+        "3-1 الدفع والزخم", "3-2 حفظ الزخم",
+        "4-1 الطاقة والشغل", "4-2 الآلات",
+        "5-1 الأشكال المتعددة للطاقة", "5-2 حفظ الطاقة",
+        "6-1 درجة الحرارة والطاقة الحرارية", "6-2 تغيرات حالة المادة وقوانين الديناميكا الحرارية",
+    ],
+    "s2_t1_chem": [
+        "1-1 الضوء وطاقة الكم", "1-2 نظرية الكم والذرة", "1-3 التوزيع الإلكتروني",
+        "2-1 تطور الجدول الدوري الحديث", "2-2 تصنيف العناصر", "2-3 تدرج خواص العناصر",
+        "3-1 تكون الأيون", "3-2 الروابط الأيونية والمركبات الأيونية",
+        "3-3 صيغ المركبات الأيونية وأسماؤها", "3-4 الروابط الفلزية وخواص الفلزات",
+        "4-1 الرابطة التساهمية", "4-2 تسمية الجزيئات", "4-3 التراكيب الجزيئية",
+        "4-4 أشكال الجزيئات", "4-5 الكهروسالبية والقطبية",
+        "5-1 الصيغة الأولية والصيغة الجزيئية", "5-2 صيغ الأملاح المائية",
+        "5-3 المقصود بالحسابات الكيميائية", "5-4 حسابات المعادلات الكيميائية",
+        "5-5 المادة المحددة للتفاعل", "5-6 نسبة المردود المئوية",
+        "6-1 الغازات", "6-2 قوى التجاذب", "6-3 المواد السائلة والمواد الصلبة",
+        "6-4 تغيرات الحالة الفيزيائية",
+        "7-1 قوانين الغازات", "7-2 قانون الغاز المثالي", "7-3 الحسابات المتعلقة بالغازات",
+    ],
+    "s2_t1_bio": [
+        "1-1 خصائص شوكيات الجلد", "1-2 اللافقاريات الحبلية",
+        "2-1 الأسماك", "2-2 البرمائيات",
+        "3-1 الزواحف", "3-2 الطيور",
+        "4-1 خصائص الثدييات", "4-2 تنوع الثدييات",
+        "5-1 النباتات اللاوعائية", "5-2 النباتات الوعائية اللابذرية", "5-3 النباتات الوعائية البذرية",
+        "6-1 خلايا النبات وأنسجته", "6-2 هرمونات النباتات واستجاباتها",
+        "7-1 الأزهار", "7-2 التكاثر في النباتات الزهرية",
+        "8-1 التراكيب الخلوية والعضيات", "8-2 كيمياء الخلية",
+        "9-1 كيف تحصل المخلوقات الحية على الطاقة؟", "9-2 البناء الضوئي", "9-3 التنفس الخلوي",
+    ],
+    "s2_t1_math": [
+        "1-1 خصائص الأعداد الحقيقية", "1-2 العلاقات والدوال", "1-3 دوال خاصة",
+        "1-4 تمثيل المتباينات الخطية ومتباينات القيمة المطلقة بيانيًا",
+        "1-5 حل أنظمة المتباينات الخطية بيانيًا", "1-6 البرمجة الخطية والحل الأمثل",
+        "2-1 مقدمة في المصفوفات", "2-2 العمليات على المصفوفات", "2-3 ضرب المصفوفات",
+        "2-4 المحددات وقاعدة كرامر", "2-5 النظير الضربي للمصفوفة وأنظمة المعادلات الخطية",
+        "3-1 الأعداد المركبة", "3-2 القانون العام والمميز", "3-3 العمليات على كثيرات الحدود",
+        "3-4 قسمة كثيرات الحدود", "3-5 دوال كثيرات الحدود", "3-6 حل معادلات كثيرات الحدود",
+        "3-7 نظريتا الباقي والعوامل", "3-8 الجذور والأصفار",
+        "4-1 العمليات على الدوال", "4-2 العلاقات والدوال العكسية",
+        "4-3 دوال ومتباينات الجذر التربيعي", "4-4 الجذر النوني", "4-5 العبارات الجذرية",
+        "4-6 الأسس النسبية", "4-7 حل المعادلات والمتباينات الجذرية",
+    ],
+}
+
+_LESSON_CACHE = {}
+
+
+def load_lessons_override():
+    try:
+        with open(os.path.join(BOOKS_DIR, "lessons.json"), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def subject_meta(code):
+    """اسم المادة والصف والفصل من الكتالوج، أو None إذا الكود غير معروف."""
+    ov = _catalog_override()
+    for st in STAGES:
+        for y in range(1, st["years"] + 1):
+            yar, yen = year_names(st["key"], y)
+            for tn, tar, ten in TERMS:
+                for slug, sar, sen in subjects_for(st["key"], y, tn, ov):
+                    if f"{st['key']}{y}_t{tn}_{slug}" == code:
+                        return {"code": code, "ar": sar, "en": sen, "year_ar": yar,
+                                "year_en": yen, "term_ar": tar, "term_en": ten}
+    return None
+
+
+def _clean_lesson_title(t):
+    t = re.sub(r"\s+", " ", str(t or "")).strip(" .-–—:：")
+    t = re.sub(r"\.{2,}.*$", "", t).strip()
+    return t
+
+
+def _lessons_from_book(code):
+    """دروس المادة من فهرس الكتاب المرفوع (TOC) أو عناوين الدروس في صفحاته الأولى."""
+    path = book_path(code)
+    if not path:
+        return []
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return []
+    hit = _LESSON_CACHE.get(code)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    titles, seen = [], set()
+
+    def add(t):
+        t = _clean_lesson_title(t)
+        k = norm(t)
+        if 3 <= len(t) <= 90 and k and k not in seen:
+            seen.add(k)
+            titles.append(t)
+
+    try:
+        doc = fitz.open(path)
+        try:
+            for lvl, title, _page in doc.get_toc() or []:
+                if lvl <= 2:
+                    add(title)
+            if len(titles) < 3:
+                pat = re.compile(r"^\s*(\d{1,2}\s*[-–]\s*\d{1,2})\s*[:：\-–]?\s*(\S.{2,70})$")
+                for i in range(min(14, doc.page_count)):
+                    for line in (doc[i].get_text() or "").splitlines():
+                        m = pat.match(line.strip())
+                        if m:
+                            add(f"{m.group(1).replace(' ', '')} {m.group(2)}")
+        finally:
+            doc.close()
+    except Exception:
+        titles = []
+    titles = titles[:90]
+    _LESSON_CACHE[code] = (stamp, titles)
+    return titles
+
+
+def lessons_for(code):
+    """قائمة دروس المادة مع رابط شرح كل درس في قناة عين."""
+    meta = subject_meta(code)
+    if not meta:
+        return None
+    raw = load_lessons_override().get(code)
+    source = "admin" if raw else ""
+    if not raw:
+        raw = LESSONS_SEED.get(code)
+        source = "seed" if raw else ""
+    if not raw:
+        raw = _lessons_from_book(code)
+        source = "book" if raw else ""
+    lessons = []
+    for item in raw or []:
+        if isinstance(item, dict):
+            title, url = _clean_lesson_title(item.get("title")), (item.get("url") or "").strip()
+        else:
+            title, url = _clean_lesson_title(item), ""
+        if not title:
+            continue
+        if not url.startswith(("http://", "https://")):
+            q = re.sub(r"^\d{1,2}[-–]\d{1,2}\s*", "", title)
+            url = EIN_CHANNEL + "/search?query=" + quote(f"{q} {meta['ar']} {meta['year_ar']}")
+        lessons.append({"title": title, "url": url})
+    return {"subject": meta, "lessons": lessons, "source": source,
+            "all_url": EIN_CHANNEL + "/search?query=" + quote(f"{meta['ar']} {meta['year_ar']} {meta['term_ar']}")}
+
+
+
 # ═════════════════════════ معالجة النص العربي ═════════════════════════
 _DIAC = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
@@ -2888,6 +3045,45 @@ def api_missing():
     return {"count": len(missing), "files": missing}
 
 
+@app.get("/api/lessons")
+def api_lessons(code: str = Query(...)):
+    data = lessons_for(code)
+    if data is None:
+        return JSONResponse(status_code=404, content={"error_ar": "المادة غير موجودة في الكتالوج."})
+    return data
+
+
+@app.post("/api/admin/lessons")
+def admin_lessons(request: Request, key: str = Form(...), code: str = Form(...), text: str = Form("")):
+    """دروس مادة من لوحة الإدارة: كل سطر اسم درس، واختيارياً |رابط شرحه. فارغ = حذف التعديل."""
+    def go():
+        _admin(key, request)
+        if code not in all_codes():
+            raise ApiError("الكود غير موجود في الكتالوج.", 400)
+        rows = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parts = [p.strip() for p in line.split("|", 1)]
+            if not parts[0]:
+                continue
+            if len(parts) > 1 and parts[1]:
+                if not parts[1].startswith(("http://", "https://")):
+                    raise ApiError(f"رابط غير صحيح في سطر: {line}", 400)
+                rows.append({"title": parts[0], "url": parts[1]})
+            else:
+                rows.append(parts[0])
+        ov = load_lessons_override()
+        if rows:
+            ov[code] = rows
+        else:
+            ov.pop(code, None)
+        _write_json("lessons.json", ov)
+        return {"ok": True, "count": len(rows)}
+    return respond(go)
+
+
 @app.get("/api/book/{code}/pdf")
 def api_book_pdf(code: str, solved: int = 0):
     path = book_path(code, bool(solved))
@@ -3324,7 +3520,7 @@ customTitle:'ارفع كتابك الخاص',customSub:'أي ملف (PDF، صو�
 dropT:'اختر ملفاً أو صورة',dropS:'الحد الأعلى 500 ميجابايت',uploading:'جاري الرفع',ready:'الكتاب جاهز',pagesN:'صفحة',tooBig:'حجم الملف أكبر من 500 ميجابايت.',
 ask:'اسأل الكتاب بالذكاء الاصطناعي',askHint:'إجابة سريعة مع رقم الصفحة وتظليل الجواب',
 book:'الكتاب (بدون حل)',bookHint:'افتح الكتاب PDF كاملاً',bookIen:'الكتاب من منصة عين',bookIenHint:'الملف لم يُضف بعد، افتح المصدر الرسمي',
-solved:'الكتاب محلول',solvedHint:'الكتاب مع الحلول',videos:'شرح الدروس',videosHint:'من قناة عين التعليمية على يوتيوب',
+solved:'الكتاب محلول',solvedHint:'الكتاب مع الحلول',videos:'شرح الدروس',videosHint:'اختر الدرس ويحوّلك لشرحه في قناة عين',pickLesson:'اختر الدرس',allLessons:'كل دروس المادة في قناة عين',lessonFilter:'ابحث عن درس…',noLessons:'دروس هذه المادة لم تُضف بعد. اكتب اسم الدرس وسنبحث لك عنه في قناة عين.',lessonName:'اسم الدرس',searchEin:'ابحث في قناة عين',loadingLessons:'جاري تحميل الدروس…',lessonsErr:'تعذّر تحميل الدروس. أعد المحاولة.',
 soon:'قريباً',notAvail:'ملف هذا الكتاب لم يُضف بعد',qLabel:'اكتب سؤالك',qPh:'مثال: ما هو قانون كبلر الأول؟',
 search:'ابحث في الكتاب',page:'الصفحة',pdfPage:'ترتيبها في الملف',fromBook:'من نص الكتاب',pageCap:'اضغط على الصفحة لتكبيرها',retry:'أعد المحاولة',close:'إغلاق',
 l1:'أبحث في صفحات الكتاب…',l2:'أقرأ الصفحات الأقرب لسؤالك…',l3:'أجهّز الإجابة…',l4:'الكتاب كبير، أجهّز صفحاته لأول مرة…',
@@ -3336,13 +3532,13 @@ customTitle:'Upload your own book',customSub:'Any file (PDF, image, Word, PowerP
 dropT:'Choose a file or image',dropS:'Up to 500 MB',uploading:'Uploading',ready:'Book ready',pagesN:'pages',tooBig:'File is larger than 500 MB.',
 ask:'Ask the book with AI',askHint:'Quick answer with page number and highlight',
 book:'Textbook (without solutions)',bookHint:'Open the full PDF',bookIen:'Book on Ein platform',bookIenHint:'File not added yet, open the official source',
-solved:'Solved book',solvedHint:'Textbook with solutions',videos:'Lesson videos',videosHint:'From the Ein channel on YouTube',
+solved:'Solved book',solvedHint:'Textbook with solutions',videos:'Lesson videos',videosHint:'Pick a lesson and go to its Ein explanation',pickLesson:'Pick a lesson',allLessons:'All lessons on the Ein channel',lessonFilter:'Search lessons…',noLessons:'Lessons for this subject are not added yet. Type a lesson name and we will search the Ein channel.',lessonName:'Lesson name',searchEin:'Search the Ein channel',loadingLessons:'Loading lessons…',lessonsErr:'Could not load lessons. Try again.',
 soon:'Soon',notAvail:'This book file has not been added yet',qLabel:'Type your question',qPh:'e.g. What is Kepler’s first law?',
 search:'Search the book',page:'Page',pdfPage:'File page',fromBook:'From the book',pageCap:'Tap the page to zoom',retry:'Try again',close:'Close',
 l1:'Searching the book pages…',l2:'Reading the closest pages…',l3:'Preparing the answer…',l4:'Big book, preparing its pages for the first time…',
 errServer:'Could not reach the server. Try again in a moment.',errSlow:'The reply took too long. Try again.',errNet:'Check your connection and try again.',aiThinking:'AI is writing your answer…',aiFail:'Could not generate the answer now; this is the closest passage in the book.',verified:'Verified with an internet search'}};
 
-const state={lang:'ar',cat:null,view:'home',stage:null,year:null,term:null,subject:null,custom:null,up:{mode:'idle'}};
+const state={lang:'ar',cat:null,view:'home',stage:null,year:null,term:null,subject:null,custom:null,up:{mode:'idle'},lessons:null,lessonsCode:null};
 const ADMIN=new URLSearchParams(location.search).has('admin');
 const $=id=>document.getElementById(id);
 const t=k=>T[state.lang][k]||k;
@@ -3371,7 +3567,7 @@ const ICON={
  ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'};
 const ico=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 
-const PARENT={years:'home',terms:'years',subjects:'terms',subject:'subjects',ask:'subject',custom:'home'};
+const PARENT={years:'home',terms:'years',subjects:'terms',subject:'subjects',lessons:'subject',ask:'subject',custom:'home'};
 function go(view,patch){
   Object.assign(state,patch||{});state.view=view;
   history.pushState({view,stage:state.stage,year:state.year,term:state.term,subject:state.subject},'');
@@ -3381,7 +3577,7 @@ function back(){go(PARENT[state.view]||'home')}
 window.addEventListener('popstate',e=>{if(e.state){Object.assign(state,e.state)}else{state.view='home'}render()});
 function toggleLang(){state.lang=state.lang==='ar'?'en':'ar';render()}
 
-const ORDER=['home','years','terms','subjects','subject','ask'];
+const ORDER=['home','years','terms','subjects','subject','lessons','ask'];
 function crumbs(){
   const items=[];
   if(state.view==='custom'){items.push(t('customTitle'))}
@@ -3391,13 +3587,15 @@ function crumbs(){
     if(i>=2)items.push(nm(Y()));
     if(i>=3)items.push(nm(Tm()));
     if(i>=4)items.push(nm(Sub()));
-    if(i>=5)items.push(t('ask'));
+    if(state.view==='lessons')items.push(t('pickLesson'));
+    if(state.view==='ask')items.push(t('ask'));
   }
   return `<div class="pathbar"><button class="back" onclick="back()" aria-label="back">${ico('back')}</button><div class="crumbs">${items.map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`;
 }
 const chip=(on,ic)=>`<span class="ch ${on?'on':''}">${ico(ic)}</span>`;
 const rowA=(href,ic,title,hint,cls)=>`<a class="row ${cls||''}" href="${esc(href)}" target="_blank" rel="noopener"><span class="ic">${ico(ic)}</span><span><b>${title}</b><small>${hint}</small></span><span class="ar">‹</span></a>`;
 const rowOff=(ic,title,hint)=>`<div class="row off"><span class="ic">${ico(ic)}</span><span><b>${title}</b><small>${hint}</small></span></div>`;
+const rowBtn=(fn,ic,title,hint)=>`<button class="row" onclick="${fn}"><span class="ic">${ico(ic)}</span><span><b>${title}</b><small>${hint}</small></span><span class="ar">‹</span></button>`;
 
 function heroStats(){
   const n=state.cat.stages.reduce((a,s)=>a+s.years.reduce((b,y)=>b+y.terms.reduce((c,tm)=>c+tm.subjects.length,0),0),0);
@@ -3429,8 +3627,17 @@ const views={
          :rowOff('spark',t('ask'),t('notAvail')))+
    (book?rowA(book,'book',t('book'),t('bookHint')):rowOff('book',t('book'),t('soon')))+
    (sol?rowA(sol,'check',t('solved'),t('solvedHint')):rowOff('check',t('solved'),t('soon')))+
-   rowA(s.video,'play',t('videos'),t('videosHint'))+
+   rowBtn("go('lessons')",'play',t('videos'),t('videosHint'))+
    (ADMIN?`<p class="hint">books/${esc(s.code)}.pdf · books/${esc(s.code)}_solved.pdf</p>`:'');
+ },
+ lessons(){
+  const s=Sub();
+  return `<div class="shero" style="--c:${colorOf(s.code)}"><span class="em">${emo(s.code)}</span><div><h2 class="k">${esc(nm(s))}</h2><p>${esc(nm(Y()))} · ${esc(nm(Tm()))}</p></div></div>
+   <h3 class="sec k">${t('pickLesson')}</h3>
+   <div class="field"><input class="inp" type="text" id="lf" placeholder="${t('lessonFilter')}" autocomplete="off" oninput="filterLessons()"></div>
+   <div id="lessonsList"><p class="hint">${t('loadingLessons')}</p></div>
+   <div class="field" style="margin-top:16px"><label for="lq">${t('lessonName')}</label><input class="inp" type="text" id="lq" placeholder="${t('lessonFilter')}" autocomplete="off" onkeydown="if(event.key==='Enter')openLessonSearch()"></div>
+   <button class="btn alt" onclick="openLessonSearch()">${t('searchEin')}</button>`;
  },
  ask(){
   return `<h2 class="h k">${esc(nm(Sub()))}</h2>
@@ -3467,6 +3674,32 @@ function pickFile(f){
   const fd=new FormData();fd.append('file',f);setUp({mode:'prog',pct:0,name:f.name});xhr.send(fd);
 }
 
+async function loadLessons(){
+  const s=Sub();if(!s)return;
+  const box=$('lessonsList');if(!box)return;
+  if(state.lessonsCode===s.code&&state.lessons){filterLessons();return}
+  try{
+    const r=await fetch('/api/lessons?code='+encodeURIComponent(s.code));
+    if(!r.ok)throw new Error('bad');
+    state.lessons=await r.json();state.lessonsCode=s.code;
+  }catch(e){const b=$('lessonsList');if(b)b.innerHTML=`<div class="err"><p>${t('lessonsErr')}</p></div>`;return}
+  filterLessons();
+}
+function filterLessons(){
+  const box=$('lessonsList');if(!box||!state.lessons)return;
+  const q=($('lf')?$('lf').value:'').trim();
+  const all=state.lessons.lessons||[];
+  const list=q?all.filter(l=>l.title.includes(q)):all;
+  let h=rowA(state.lessons.all_url||Sub().video,'play',t('allLessons'),t('videosHint'));
+  if(!all.length)h+=`<p class="hint" style="margin:12px 2px">${t('noLessons')}</p>`;
+  h+=list.map(l=>rowA(l.url,'play',esc(l.title),t('videosHint'))).join('');
+  box.innerHTML=h;
+}
+function openLessonSearch(){
+  const q=$('lq').value.trim();if(!q){$('lq').focus();return}
+  const query=encodeURIComponent(q+' '+Sub().ar+' '+Y().ar);
+  window.open('https://www.youtube.com/@dorosien/search?query='+query,'_blank','noopener');
+}
 function render(){
   document.documentElement.lang=state.lang;document.documentElement.dir=state.lang==='ar'?'rtl':'ltr';document.body.dir=document.documentElement.dir;
   $('ttl').textContent=t('title');$('sub').textContent=t('sub');$('lang').textContent=state.lang==='ar'?'English':'عربي';$('zclose').textContent=t('close');
@@ -3475,6 +3708,7 @@ function render(){
   if(!state.cat){$('app').innerHTML='<div class="loading"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';return}
   $('app').innerHTML=(state.view==='home'?'':crumbs())+views[state.view]();
   const cr=document.querySelector('.crumbs');if(cr)cr.scrollLeft=state.lang==='ar'?-cr.scrollWidth:cr.scrollWidth;
+  if(state.view==='lessons')loadLessons();
 }
 
 let timer=null,lastRun=null;
@@ -3597,7 +3831,12 @@ table{width:100%;border-collapse:collapse;font-size:.8rem}td,th{border-bottom:1p
 <textarea id="subs"></textarea>
 <button onclick="saveSubs()">حفظ مواد هذا الفصل</button><div class="msg" id="m4"></div></div>
 
-<div class="card"><h2>5) فحص الذكاء الاصطناعي</h2><p class="hint">يجرّب كل موديل ويعرض سبب الفشل (مفتاح خاطئ، اسم موديل غير صحيح، انتهاء الرصيد...).</p><button onclick="aiTest()">افحص الآن</button><div class="msg" id="m5"></div></div>
+<div class="card"><h2>5) دروس المادة المختارة (شرح عين)</h2>
+<p class="hint">يتبع المادة المختارة أعلاه. كل سطر اسم درس، واختيارياً بعده <b>|</b> ورابط شرحه. بدون رابط يحوّل الدرس تلقائياً لبحثه داخل قناة عين. اتركه فارغاً لحذف التعديل والرجوع للدروس الافتراضية أو فهرس الكتاب.</p>
+<textarea id="lessons" placeholder="1-1 اسم الدرس الأول&#10;1-2 اسم الدرس الثاني"></textarea>
+<button onclick="saveLessons()">حفظ دروس هذه المادة</button><div class="msg" id="m6"></div></div>
+
+<div class="card"><h2>6) فحص الذكاء الاصطناعي</h2><p class="hint">يجرّب كل موديل ويعرض سبب الفشل (مفتاح خاطئ، اسم موديل غير صحيح، انتهاء الرصيد...).</p><button onclick="aiTest()">افحص الآن</button><div class="msg" id="m5"></div></div>
 <div class="card"><h2>حالة الكتب</h2><div id="tbl" class="hint">...</div></div></div>
 <script>
 let cat;const $=i=>document.getElementById(i);
@@ -3627,6 +3866,9 @@ async function link(){const fd=new FormData();fd.append('key',key());fd.append('
 async function saveSubs(){const fd=new FormData();fd.append('key',key());fd.append('group',group());fd.append('text',$('subs').value);
  const r=await fetch('/api/admin/catalog',{method:'POST',body:fd});const d=await r.json();$('m4').className='msg '+(r.ok?'ok':'bad');
  $('m4').textContent=r.ok?('تم الحفظ ('+d.count+' مادة)'):(d.error_ar||'فشل');if(r.ok)load(true)}
+async function saveLessons(){const fd=new FormData();fd.append('key',key());fd.append('code',cur().code);fd.append('text',$('lessons').value);
+ const r=await fetch('/api/admin/lessons',{method:'POST',body:fd});const d=await r.json();$('m6').className='msg '+(r.ok?'ok':'bad');
+ $('m6').textContent=r.ok?('تم حفظ '+d.count+' درساً لمادة '+cur().ar):(d.error_ar||'فشل')}
 async function aiTest(){const fd=new FormData();fd.append('key',key());$('m5').className='msg';$('m5').textContent='جاري الفحص...';
  const r=await fetch('/api/admin/ai-test',{method:'POST',body:fd});const d=await r.json();
  if(!r.ok){$('m5').className='msg bad';$('m5').textContent=d.error_ar||'فشل';return}

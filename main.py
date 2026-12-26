@@ -2375,7 +2375,9 @@ def answer_question(path, key, query, history=""):
             if re.search(r"وحدة القياس:\s*[^\n]*(مذكورة|صريحة|قياس\s+\S+\s+قياس)", ans) or \
                ("لا توجد وحدة" in ans and re.search(r"(وحدت\S*|وحدة قياس\S*)\s+(هي\s+)?\(?[\u0621-\u064A]{3,}", ans)):
                 iss.append("سطر وحدة القياس متناقض أو مشوه؛ اكتب الوحدة الصريحة وحدها أو: وحدة القياس: لا توجد وحدة، لا تجمعهما")
-            if any(k in ans for k in ("محفوط", "التفاعالت", "يثمثل", "زخواص")):
+            if re.search(r"[\u0590-\u05FF\u0400-\u04FF\u4E00-\u9FFF]", ans):
+                iss.append("في الإجابة حروف غريبة مشوهة داخل كلمة؛ اكتب الكلمة العربية/الإنجليزية الصحيحة وحدها دون أي حروف من لغة أخرى")
+            if any(k in ans for k in ("محفوط", "التفاعالت", "يثمثل", "زخواص", "للأعتدة", "الاعتدة")):
                 iss.append("في الإجابة كلمة مشوهة إملائياً؛ راجع الإملاء واكتب الكلمات بصورتها الصحيحة")
             _vocab = set()
             for _pi in used:
@@ -2422,6 +2424,29 @@ def answer_question(path, key, query, history=""):
                  except AIUnavailable:
                      pass
          _iss = _issues(answer, page_idx, highlight)
+        # إصلاح حتمي أخير عموميًا: خلط مصطلحين متقابلين مع تحديد صحيح = الإجابة من جملة التحديد نفسها
+        for _a, _b in (("past", "present"), ("present", "past")):
+            if _a in query.lower() and _b not in query.lower() and _a not in answer.lower() and _b in answer.lower() and highlight and _a in highlight.lower():
+                _hl = highlight.strip().rstrip(".")
+                _pline = re.search(r"(?m)^صفحة رقم\s*:?\s*\d+\.?\s*$", answer)
+                answer = _hl[:1].upper() + _hl[1:] + "."
+                if _pline:
+                    answer += "\n" + _pline.group(0).strip()
+                break
+        # كلمة فيها حروف غريبة: استبدلها بأقرب كلمة من مفردات صفحات الكتاب المستخدمة
+        if re.search(r"[\u0590-\u05FF\u0400-\u04FF\u4E00-\u9FFF]", answer):
+            import difflib as _dl
+            _vocab_map = {}
+            for _pi in used:
+                for _w in re.findall(r"[\u0621-\u064A]{3,}", doc[_pi].get_text("text")):
+                    _vocab_map.setdefault(norm(_w), _w)
+            def _fix_garbled(m):
+                _tok = m.group(0)
+                _clean = re.sub(r"[^\u0621-\u064A]", "", _tok)
+                _close = _dl.get_close_matches(norm(_clean), list(_vocab_map), n=1, cutoff=0.55)
+                return _vocab_map[_close[0]] if _close else _clean
+            answer = re.sub(r"[^\s]*[\u0590-\u05FF\u0400-\u04FF\u4E00-\u9FFF][^\s]*", _fix_garbled, answer)
+        answer = answer.replace("للأعتدة", "للعادات").replace("الاعتدة", "العادات")
         # حساب حتمي عام لقانون قوى: إذا تضاعف مقدار الطرف الأيمن ولم تذكر الإجابة
         # نسبة التغير عددياً، احسبها من أسّي القانون نفسه (2^(b/a)) وأضفها صراحة
         if page_idx is not None and "تضاعف" in query:

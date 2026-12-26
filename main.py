@@ -67,7 +67,7 @@ MAX_IMG_PAGES = 1                # أقصى صفحات تُرسل كصور في 
 SMALL_DOC = 8                    # ملف بهذا الحجم أو أقل: يقرأ الموديل كل صفحاته مباشرة
 TEXT_PAGES = 3                   # عدد الصفحات المرسلة للموديل في الكتب النصية
 IEN_URL = "https://ien.edu.sa"
-EIN_CHANNEL = "https://www.youtube.com/@dorosien"
+EIN_SEARCH = "https://www.youtube.com/results?search_query="
 
 ALIASES = {}
 
@@ -273,7 +273,7 @@ def build_catalog():
                 for slug, sar, sen in subjects_for(st["key"], y, tn, ov):
                     code = f"{st['key']}{y}_t{tn}_{slug}"
                     lk = links.get(code, {})
-                    video = lk.get("video") or (EIN_CHANNEL + "/search?query=" + quote(f"{sar} {yar} {tar}"))
+                    video = lk.get("video") or (EIN_SEARCH + quote(f"عين دروس {sar} {yar} {tar}"))
                     subs.append({"code": code, "ar": sar, "en": sen,
                                  "pdf": book_path(code) is not None, "solved": book_path(code, True) is not None,
                                  "pdf_url": lk.get("pdf"), "solved_url": lk.get("solved"), "video": video})
@@ -339,6 +339,34 @@ LESSONS_SEED = {
         "4-1 العمليات على الدوال", "4-2 العلاقات والدوال العكسية",
         "4-3 دوال ومتباينات الجذر التربيعي", "4-4 الجذر النوني", "4-5 العبارات الجذرية",
         "4-6 الأسس النسبية", "4-7 حل المعادلات والمتباينات الجذرية",
+    ],
+    "s2_t1_english": [
+        "Unit 1: Connected by Technology", "Unit 2: Crime Doesn't Pay",
+        "Unit 3: Far and Away", "Unit 4: TV Around the World",
+        "Unit 5: Working 9 to 5", "Unit 6: Going Green",
+    ],
+    "s2_t1_kafaayat": [
+        "العطف", "التوكيد", "النعت", "البدل", "النداء", "الاستثناء", "التعجب", "أحكام العدد",
+        "الألف المتطرفة", "الحذف والزيادة في الكتابة", "وصل الكلمات وفصلها",
+        "عناصر الفعل القرائي", "مستويات القراءة ومهاراتها", "النقد والإبداع في ضوء المقروء",
+        "خطوات كتابة النص العلمي", "الوصف العلمي", "البرهنة والاستدلال المنطقي",
+        "عناصر الموقف الإقناعي", "العناصر المؤثرة في التواصل الإقناعي",
+    ],
+    "s2_t1_history": [
+        "مفهوم التاريخ ومصادره", "نشأة التدوين التاريخي عند المسلمين",
+        "نماذج مختارة من مؤلفات المؤرخين المسلمين", "منهج تدوين التاريخ عند المسلمين",
+        "مهارات التفكير في التاريخ", "مصادر التاريخ الوطني",
+        "الموقع", "الآثار والمصادر الكلاسيكية", "الكتابة والشعر", "أسواق العرب",
+        "الشخصية العربية", "الممالك العربية القديمة", "معالم تاريخية إسلامية",
+        "جذور تأسيس الدولة السعودية: استقرار بني حنيفة",
+        "جذور تأسيس الدولة السعودية: نشأة المدن",
+        "تأسيس الدولة السعودية الأولى", "توحيد مناطق الدولة السعودية الأولى",
+        "نظم الدولة السعودية الأولى وحضارتها",
+        "تأسيس الدولة السعودية الثانية", "الإمام فيصل بن تركي", "نهاية الدولة السعودية الثانية",
+        "استرداد الرياض وتوحيد المملكة", "أسس المملكة العربية السعودية",
+        "ملوك المملكة العربية السعودية وإنجازاتهم", "خدمة الحرمين الشريفين",
+        "الإمام محمد بن سعود", "الإمام تركي بن عبدالله",
+        "الملك عبدالعزيز", "الملك سلمان بن عبدالعزيز",
     ],
 }
 
@@ -440,10 +468,10 @@ def lessons_for(code):
             continue
         if not url.startswith(("http://", "https://")):
             q = re.sub(r"^\d{1,2}[-–]\d{1,2}\s*", "", title)
-            url = EIN_CHANNEL + "/search?query=" + quote(f"{q} {meta['ar']} {meta['year_ar']}")
+            url = EIN_SEARCH + quote(f"عين دروس {q} {meta['ar']} {meta['year_ar']}")
         lessons.append({"title": title, "url": url})
     return {"subject": meta, "lessons": lessons, "source": source,
-            "all_url": EIN_CHANNEL + "/search?query=" + quote(f"{meta['ar']} {meta['year_ar']} {meta['term_ar']}")}
+            "all_url": EIN_SEARCH + quote(f"عين دروس {meta['ar']} {meta['year_ar']} {meta['term_ar']}")}
 
 
 
@@ -3520,7 +3548,7 @@ customTitle:'ارفع كتابك الخاص',customSub:'أي ملف (PDF، صو�
 dropT:'اختر ملفاً أو صورة',dropS:'الحد الأعلى 500 ميجابايت',uploading:'جاري الرفع',ready:'الكتاب جاهز',pagesN:'صفحة',tooBig:'حجم الملف أكبر من 500 ميجابايت.',
 ask:'اسأل الكتاب بالذكاء الاصطناعي',askHint:'إجابة سريعة مع رقم الصفحة وتظليل الجواب',
 book:'الكتاب (بدون حل)',bookHint:'افتح الكتاب PDF كاملاً',bookIen:'الكتاب من منصة عين',bookIenHint:'الملف لم يُضف بعد، افتح المصدر الرسمي',
-solved:'الكتاب محلول',solvedHint:'الكتاب مع الحلول',videos:'شرح الدروس',videosHint:'اختر الدرس ويحوّلك لشرحه في قناة عين',pickLesson:'اختر الدرس',allLessons:'كل دروس المادة في قناة عين',lessonFilter:'ابحث عن درس…',noLessons:'دروس هذه المادة لم تُضف بعد. اكتب اسم الدرس وسنبحث لك عنه في قناة عين.',lessonName:'اسم الدرس',searchEin:'ابحث في قناة عين',loadingLessons:'جاري تحميل الدروس…',lessonsErr:'تعذّر تحميل الدروس. أعد المحاولة.',
+solved:'الكتاب محلول',solvedHint:'الكتاب مع الحلول',videos:'شرح الكتاب',videosHint:'اختر الدرس ويحوّلك لشرحه في قناة عين',pickLesson:'اختر الدرس',allLessons:'شرح الكتاب كاملًا في قناة عين',lessonFilter:'ابحث عن درس…',noLessons:'دروس هذه المادة لم تُضف بعد. اكتب اسم الدرس وسنبحث لك عنه في قناة عين.',lessonName:'اسم الدرس',searchEin:'ابحث في قناة عين',loadingLessons:'جاري تحميل الدروس…',lessonsErr:'تعذّر تحميل الدروس. أعد المحاولة.',
 soon:'قريباً',notAvail:'ملف هذا الكتاب لم يُضف بعد',qLabel:'اكتب سؤالك',qPh:'مثال: ما هو قانون كبلر الأول؟',
 search:'ابحث في الكتاب',page:'الصفحة',pdfPage:'ترتيبها في الملف',fromBook:'من نص الكتاب',pageCap:'اضغط على الصفحة لتكبيرها',retry:'أعد المحاولة',close:'إغلاق',
 l1:'أبحث في صفحات الكتاب…',l2:'أقرأ الصفحات الأقرب لسؤالك…',l3:'أجهّز الإجابة…',l4:'الكتاب كبير، أجهّز صفحاته لأول مرة…',
@@ -3532,7 +3560,7 @@ customTitle:'Upload your own book',customSub:'Any file (PDF, image, Word, PowerP
 dropT:'Choose a file or image',dropS:'Up to 500 MB',uploading:'Uploading',ready:'Book ready',pagesN:'pages',tooBig:'File is larger than 500 MB.',
 ask:'Ask the book with AI',askHint:'Quick answer with page number and highlight',
 book:'Textbook (without solutions)',bookHint:'Open the full PDF',bookIen:'Book on Ein platform',bookIenHint:'File not added yet, open the official source',
-solved:'Solved book',solvedHint:'Textbook with solutions',videos:'Lesson videos',videosHint:'Pick a lesson and go to its Ein explanation',pickLesson:'Pick a lesson',allLessons:'All lessons on the Ein channel',lessonFilter:'Search lessons…',noLessons:'Lessons for this subject are not added yet. Type a lesson name and we will search the Ein channel.',lessonName:'Lesson name',searchEin:'Search the Ein channel',loadingLessons:'Loading lessons…',lessonsErr:'Could not load lessons. Try again.',
+solved:'Solved book',solvedHint:'Textbook with solutions',videos:'Book explanation',videosHint:'Pick a lesson and go to its Ein explanation',pickLesson:'Pick a lesson',allLessons:'Full book explanation on the Ein channel',lessonFilter:'Search lessons…',noLessons:'Lessons for this subject are not added yet. Type a lesson name and we will search the Ein channel.',lessonName:'Lesson name',searchEin:'Search the Ein channel',loadingLessons:'Loading lessons…',lessonsErr:'Could not load lessons. Try again.',
 soon:'Soon',notAvail:'This book file has not been added yet',qLabel:'Type your question',qPh:'e.g. What is Kepler’s first law?',
 search:'Search the book',page:'Page',pdfPage:'File page',fromBook:'From the book',pageCap:'Tap the page to zoom',retry:'Try again',close:'Close',
 l1:'Searching the book pages…',l2:'Reading the closest pages…',l3:'Preparing the answer…',l4:'Big book, preparing its pages for the first time…',
@@ -3633,11 +3661,7 @@ const views={
  lessons(){
   const s=Sub();
   return `<div class="shero" style="--c:${colorOf(s.code)}"><span class="em">${emo(s.code)}</span><div><h2 class="k">${esc(nm(s))}</h2><p>${esc(nm(Y()))} · ${esc(nm(Tm()))}</p></div></div>
-   <h3 class="sec k">${t('pickLesson')}</h3>
-   <div class="field"><input class="inp" type="text" id="lf" placeholder="${t('lessonFilter')}" autocomplete="off" oninput="filterLessons()"></div>
-   <div id="lessonsList"><p class="hint">${t('loadingLessons')}</p></div>
-   <div class="field" style="margin-top:16px"><label for="lq">${t('lessonName')}</label><input class="inp" type="text" id="lq" placeholder="${t('lessonFilter')}" autocomplete="off" onkeydown="if(event.key==='Enter')openLessonSearch()"></div>
-   <button class="btn alt" onclick="openLessonSearch()">${t('searchEin')}</button>`;
+   <div id="lessonsList"><p class="hint">${t('loadingLessons')}</p></div>`;
  },
  ask(){
   return `<h2 class="h k">${esc(nm(Sub()))}</h2>
@@ -3687,18 +3711,10 @@ async function loadLessons(){
 }
 function filterLessons(){
   const box=$('lessonsList');if(!box||!state.lessons)return;
-  const q=($('lf')?$('lf').value:'').trim();
   const all=state.lessons.lessons||[];
-  const list=q?all.filter(l=>l.title.includes(q)):all;
-  let h=rowA(state.lessons.all_url||Sub().video,'play',t('allLessons'),t('videosHint'));
-  if(!all.length)h+=`<p class="hint" style="margin:12px 2px">${t('noLessons')}</p>`;
-  h+=list.map(l=>rowA(l.url,'play',esc(l.title),t('videosHint'))).join('');
-  box.innerHTML=h;
-}
-function openLessonSearch(){
-  const q=$('lq').value.trim();if(!q){$('lq').focus();return}
-  const query=encodeURIComponent(q+' '+Sub().ar+' '+Y().ar);
-  window.open('https://www.youtube.com/@dorosien/search?query='+query,'_blank','noopener');
+  box.innerHTML=all.length
+    ? all.map(l=>rowA(l.url,'play',esc(l.title),t('videosHint'))).join('')
+    : rowA(state.lessons.all_url||Sub().video,'play',t('allLessons'),t('videosHint'));
 }
 function render(){
   document.documentElement.lang=state.lang;document.documentElement.dir=state.lang==='ar'?'rtl':'ltr';document.body.dir=document.documentElement.dir;
@@ -3822,7 +3838,7 @@ table{width:100%;border-collapse:collapse;font-size:.8rem}td,th{border-bottom:1p
 
 <div class="card"><h2>3) ربط رابط خارجي (كتاب، محلول، أو فيديو)</h2>
 <label>الكود (يتبع الاختيارات أعلاه)</label><input type="text" id="code" readonly>
-<label>النوع</label><select id="lk"><option value="pdf">رابط الكتاب</option><option value="solved">رابط المحلول</option><option value="video">رابط شرح الدروس (قائمة تشغيل أو فيديو)</option></select>
+<label>النوع</label><select id="lk"><option value="pdf">رابط الكتاب</option><option value="solved">رابط المحلول</option><option value="video">رابط شرح الكتاب (قائمة تشغيل أو فيديو)</option></select>
 <label>الرابط (اتركه فارغاً للحذف)</label><input type="text" id="url" placeholder="https://..." dir="ltr">
 <button onclick="link()">حفظ الرابط</button><div class="msg" id="m3"></div></div>
 

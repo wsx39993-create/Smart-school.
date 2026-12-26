@@ -2022,6 +2022,13 @@ def local_snippet(page, toks, span=2):
            if any(t in norm(w[4]).replace(" ", "") or norm(w[4]).replace(" ", "") in t
                   for t in toks if len(t) >= 3)]
     rects = _tight_rects(page, hit) if hit else []
+    if hit and not rects:
+        # احتياط أخير: إطار حول الكلمات المطابقة نفسها بكل سطر، حتى لا تخرج صفحة بلا تحديد
+        _by = {}
+        for w in hit:
+            _by.setdefault((w[5], w[6]), []).append(w)
+        rects = [fitz.Rect(min(w[0] for w in g), min(w[1] for w in g),
+                           max(w[2] for w in g), max(w[3] for w in g)) for g in _by.values()][:3]
     text = "\n".join(unicodedata.normalize("NFKC", " ".join(w[4] for w in g)) for g in sel)
     return text, rects
 
@@ -2034,12 +2041,16 @@ def local_fallback(doc, pi, toks):
         pi, text, rects = _dpi, derived, drects
     else:
         text, rects = local_snippet(doc[pi], toks)
-        if not rects:  # الصفحة المرشحة خاطئة: امسح كل الصفحات واختر الأعلى مطابقة
-            for _pi in range(len(doc)):
-                _t, _r = local_snippet(doc[_pi], toks)
-                if _r:
-                    pi, text, rects = _pi, _t, _r
-                    break
+        # امسح كل الصفحات واختر الأعلى مطابقة لموضوع السؤال، لا أول صفحة فيها إطار
+        _best = (sum(1 for t in set(toks) if len(t) >= 3 and t in norm(text)), pi, text, rects)
+        for _pi in range(len(doc)):
+            _t, _r = local_snippet(doc[_pi], toks)
+            if _r:
+                _sc = sum(1 for t in set(toks) if len(t) >= 3 and t in norm(_t))
+                if _sc > _best[0]:
+                    _best = (_sc, _pi, _t, _r)
+        if _best[0] > 0:
+            _sc, pi, text, rects = _best
     if text_is_broken(doc[pi].get_text("text")):
         text = ""
     text = fix_answer_spelling(text)
@@ -2371,6 +2382,19 @@ def answer_question(path, key, query, history=""):
                 _vocab.update(norm(doc[_pi].get_text("text")).split())
             if pi is not None and _highlight_bad(hl, _vocab, query_tokens(search_query)):
                 iss.append("EXACT_TEXT مبتور أو مشوه أو جزء من جملة مجاورة؛ انسخ جملة الإجابة كاملة وحدها من أولها لآخرها حرفياً من الكتاب")
+            # مطابقة الموضوع عموماً: إجابة عن موضوع آخر (صفحة مجاورة) تُرفض وتُعاد
+            _dt = [t for t in set(query_tokens(search_query)) if len(t) >= 3 and t not in _COMMON]
+            _dt += [w.lower() for w in re.findall(r"[A-Za-z]{3,}", query)]
+            _hay = an + " " + norm(hl) + " " + ans.lower()
+            if pi is not None and len(_dt) >= 3:
+                _present = sum(1 for t in _dt if t in _hay)
+                if _present * 3 < len(_dt):
+                    iss.append("الإجابة عن موضوع آخر غير سؤال الطالب؛ أجب عن المصطلح/الموضوع المطلوب نفسه من صفحته في الكتاب")
+            for _a, _b in (("past", "present"), ("present", "past"), ("الماضي", "المضارع"), ("المضارع", "الماضي")):
+                if _a in query.lower() and _b not in query.lower() and _a not in ans.lower() and _b in ans.lower():
+                    iss.append("خلطت بين مصطلحين متقابلين؛ أجب عن المطلوب في السؤال تحديداً لا عن مقابله")
+            if pi is not None and re.search(r"(اذكر|عدد|عدّد|ما هي|وش هي)", query) and ans.count("،") + ans.count(",") < 2:
+                iss.append("الطالب يطلب تعداداً؛ اذكر العناصر كلها كما في الكتاب مفصولة بفواصل، لا تعريفاً عاماً فقط")
             return iss
         _iss = _issues(answer, page_idx, highlight)
         for _retry_round in range(1):
@@ -2410,6 +2434,20 @@ def answer_question(path, key, query, history=""):
                     _whole = int(round(_factor)) if abs(_factor - round(_factor)) < 1e-9 else None
                     _fs = str(_whole) if _whole else (r"2\sqrt{2}" if (_a, _b) == (2, 3) else f"{_factor:.3g}")
                     answer = answer.rstrip() + f"\nوبالحساب من القانون: عند تضاعف المقدار يزداد المقدار المقابل بمعامل $$" + _fs + "$$."
+        # استنتاج حتمي عام للتناسب: تضاعف/تنصيف أحد الطرفين في علاقة عكسية أو طردية
+        if page_idx is not None and re.search(r"(إذا|لو)", query) and "نصف" not in answer and "ضعف" not in answer:
+            _inv = "عكسي" in norm(answer)
+            _dir = "طردي" in norm(answer)
+            if re.search(r"(تضاعف|زاد[^.]*الضعف|إلى الضعف|الى الضعف)", query):
+                if _inv:
+                    answer = answer.rstrip() + "\nإذن عند تضاعف أحد المقدارين يقل المقدار الآخر إلى النصف."
+                elif _dir:
+                    answer = answer.rstrip() + "\nإذن عند تضاعف أحد المقدارين يتضاعف المقدار الآخر أيضًا."
+            elif re.search(r"(نقص[^.]*النصف|إلى النصف|الى النصف|قل[^.]*النصف)", query):
+                if _inv:
+                    answer = answer.rstrip() + "\nإذن عند نقص أحد المقدارين إلى النصف يزداد المقدار الآخر إلى الضعف."
+                elif _dir:
+                    answer = answer.rstrip() + "\nإذن عند نقص أحد المقدارين إلى النصف يقل المقدار الآخر إلى النصف أيضًا."
         # حارس أخير: إجابة تعريف/قانون من صفحة تقويم = بدّل لصفحة شرح فيها جملة الإجابة
         if page_idx is not None and not small and _is_assessment_norm(idx.norm[page_idx]):
             _it0 = parse_intent(query + " " + search_query)

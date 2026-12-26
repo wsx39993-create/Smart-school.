@@ -3645,6 +3645,8 @@ $('st').onchange=onSt;$('yr').onchange=onYr;$('tm').onchange=onTm;$('sb').onchan
 </script></body></html>
 """
 
+import smart; smart.apply(globals())
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("main:app", host="0.0.0.0", port=int(os.environ.get("PORT", "10000")))

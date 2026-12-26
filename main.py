@@ -445,6 +445,17 @@ def _lessons_from_book(code):
     return titles
 
 
+_LESSONS_DATA = None
+def _lessons_data():
+    global _LESSONS_DATA
+    if _LESSONS_DATA is None:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "lessons_data.json"), encoding="utf-8") as f:
+                _LESSONS_DATA = json.load(f)
+        except Exception:
+            _LESSONS_DATA = {}
+    return _LESSONS_DATA
+
 def lessons_for(code):
     """قائمة دروس المادة مع رابط شرح كل درس في قناة عين."""
     meta = subject_meta(code)
@@ -452,6 +463,10 @@ def lessons_for(code):
         return None
     raw = load_lessons_override().get(code)
     source = "admin" if raw else ""
+    if not raw:
+        raw = [{"title": t, "url": (f"https://www.youtube.com/watch?v={v}" if v else "")}
+               for t, v in _lessons_data().get(code, [])]
+        source = "ein" if raw else ""
     if not raw:
         raw = LESSONS_SEED.get(code)
         source = "seed" if raw else ""

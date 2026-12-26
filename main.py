@@ -2899,7 +2899,7 @@ def api_book_pdf(code: str, solved: int = 0):
 
 @app.get("/api/search")
 def search_in_book(request: Request, book_code: str = Query(...), query: str = Query(..., min_length=2, max_length=300), history: str = Query("", max_length=1200)):
-    if not rate_ok(request, "ask", 20):
+    if not rate_ok(request, "ask", 1000):
         return too_many()
     path = book_path(book_code)
     if not path:
@@ -2931,7 +2931,7 @@ def custom_upload(request: Request, file: UploadFile = File(...)):
 
 @app.get("/api/custom/ask")
 def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(..., min_length=2, max_length=300), history: str = Query("", max_length=1200)):
-    if not rate_ok(request, "ask", 20):
+    if not rate_ok(request, "ask", 1000):
         return too_many()
     if not re.fullmatch(r"[0-9a-f]{40}", file_id):
         return JSONResponse(status_code=400, content={"error_ar": "معرّف الملف غير صحيح.", "retry": False})

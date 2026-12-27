@@ -3163,6 +3163,49 @@ def api_book_pdf(code: str, solved: int = 0):
                         headers={"Content-Disposition": f'inline; filename="{code}.pdf"'})
 
 
+
+def summarize_range(path, from_page, to_page):
+    """تلخيص صفحات محددة من الكتاب (من صفحة كذا إلى صفحة كذا) بأرقام الصفحات المطبوعة."""
+    if from_page < 1 or to_page < from_page:
+        raise ApiError("اكتب رقم صفحة بداية ونهاية صحيحين، والنهاية أكبر من البداية أو تساويها.", 400)
+    if to_page - from_page + 1 > 80:
+        raise ApiError("التلخيص الواحد حتى 80 صفحة. قسّمها على أكثر من مرة.", 400)
+    doc = fitz.open(path)
+    n = len(doc)
+    # إزاحة الرقم المطبوع عن ترتيب الملف من عينة صفحات
+    offsets = {}
+    for i in range(0, n, max(1, n // 25)):
+        p = printed_page_of(doc[i])
+        if p:
+            offsets[p - (i + 1)] = offsets.get(p - (i + 1), 0) + 1
+    offset = max(offsets, key=offsets.get) if offsets else 0
+    start = from_page - 1 - offset
+    end = to_page - 1 - offset
+    if start < 0 or start >= n:
+        raise ApiError(f"صفحة {from_page} غير موجودة في هذا الكتاب (صفحاته {n}).", 400)
+    end = min(end, n - 1)
+    pages, total_text = [], 0
+    for i in range(start, end + 1):
+        txt = (doc[i].get_text() or "").strip()
+        total_text += len(txt)
+        pages.append({"label": f"صفحة {i + 1 + offset} من الكتاب:", "text": txt[:3500]})
+    if total_text < 200:
+        # كتاب مصوّر بلا طبقة نص: أرسل صور الصفحات
+        if end - start + 1 > 20:
+            raise ApiError("هذا الكتاب مصوّر، والتلخيص الواحد منه حتى 20 صفحة. قلّل النطاق.", 400)
+        pages = [{"label": f"صفحة {i + 1 + offset} من الكتاب (صورة):",
+                  "jpeg": render_jpeg(doc[i], 110)} for i in range(start, end + 1)]
+    instructions = (
+        f"لخّص صفحات الكتاب المرفقة من صفحة {from_page} إلى صفحة {to_page} للطالب بالعربية الفصحى السليمة إملائياً. "
+        "اعتمد على محتوى الصفحات فقط ولا تضف معلومة من خارجها. "
+        "رتّب التلخيص هكذا: عنوان رئيسي لموضوع الصفحات، ثم أهم النقاط بنقاط قصيرة مرتبة بتسلسل الكتاب، "
+        "ثم التعريفات والقوانين المهمة إن وجدت مع كتابة القانون بالرموز بين $$...$$ بنفس طريقة الكتاب (كسور فوق وتحت ورموز سفلية صغيرة) وذكر رقم صفحته، "
+        "ثم خلاصة أخيرة بسطرين. كن شاملاً لكل فكرة مهمة دون حشو أو تكرار، ولا تذكر أنك ذكاء اصطناعي.")
+    raw, _provider = run_models(pages, lambda provider: instructions, max_tokens=2500)
+    return {"answer": raw.strip(), "page_number": from_page,
+            "note": f"تلخيص من صفحة {from_page} إلى صفحة {to_page}"}
+
+
 @app.get("/api/search")
 def search_in_book(request: Request, book_code: str = Query(...), query: str = Query(..., min_length=2, max_length=300), history: str = Query("", max_length=1200)):
     if not rate_ok(request, "ask", 1000):
@@ -3207,6 +3250,34 @@ def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(.
         return JSONResponse(status_code=410, content={"error": msg, "error_ar": msg, "retry": False})
     os.utime(path, None)
     return respond(lambda: cached_answer(path, file_id, query, history))
+
+
+
+@app.get("/api/summarize")
+def summarize_book(request: Request, book_code: str = Query(...),
+                   from_page: int = Query(...), to_page: int = Query(...)):
+    if not rate_ok(request, "ask", 1000):
+        return too_many()
+    path = book_path(book_code)
+    if not path:
+        msg = "عذراً، الكتاب غير متوفر حالياً في المكتبة الرقمية."
+        return JSONResponse(status_code=404, content={"error": msg, "error_ar": msg, "retry": False})
+    return respond(lambda: summarize_range(path, from_page, to_page))
+
+
+@app.get("/api/custom/summarize")
+def custom_summarize(request: Request, file_id: str = Query(...),
+                     from_page: int = Query(...), to_page: int = Query(...)):
+    if not rate_ok(request, "ask", 1000):
+        return too_many()
+    if not re.fullmatch(r"[0-9a-f]{40}", file_id):
+        return JSONResponse(status_code=400, content={"error_ar": "معرّف الملف غير صحيح.", "retry": False})
+    path = os.path.join(UPLOAD_DIR, file_id + ".pdf")
+    if not os.path.exists(path):
+        msg = "انتهت صلاحية الملف المرفوع. أعد رفعه من فضلك."
+        return JSONResponse(status_code=410, content={"error": msg, "error_ar": msg, "retry": False})
+    os.utime(path, None)
+    return respond(lambda: summarize_range(path, from_page, to_page))
 
 
 # ───────────── لوحة الإدارة ─────────────
@@ -3588,7 +3659,7 @@ heroT:'اسأل كتابك<br>يجيبك بالصفحة',heroBtn:'ارفع كت�
 pickStage:'اختر مرحلتك',pickYear:'اختر الصف',pickTerm:'اختر الفصل الدراسي',pickSubject:'اختر المادة',yearsN:'سنوات دراسية',subjectsN:'مواد',
 customTitle:'ارفع كتابك الخاص',customSub:'أي ملف (PDF، صورة، Word، PowerPoint، Excel، نص...) بأي حجم حتى 500 ميجابايت. ارفعه مرة واحدة واسأل عنه بقدر ما تريد.',
 dropT:'اختر ملفاً أو صورة',dropS:'الحد الأعلى 500 ميجابايت',uploading:'جاري الرفع',ready:'الكتاب جاهز',pagesN:'صفحة',tooBig:'حجم الملف أكبر من 500 ميجابايت.',
-ask:'اسأل الكتاب بالذكاء الاصطناعي',askHint:'إجابة سريعة مع رقم الصفحة وتظليل الجواب',
+ask:'اسأل الكتاب بالذكاء الاصطناعي',askHint:'إجابة سريعة مع رقم الصفحة وتظليل الجواب',sum:'تلخيص الكتاب',sumHint:'لخّص من صفحة إلى صفحة',sumFrom:'من صفحة',sumTo:'إلى صفحة',sumBtn:'لخّص',
 book:'الكتاب (بدون حل)',bookHint:'افتح الكتاب PDF كاملاً',bookIen:'الكتاب من منصة عين',bookIenHint:'الملف لم يُضف بعد، افتح المصدر الرسمي',
 solved:'الكتاب محلول',solvedHint:'الكتاب مع الحلول',videos:'شرح الكتاب',videosHint:'اختر الدرس ويحوّلك لشرحه في قناة عين',pickLesson:'اختر الدرس',allLessons:'شرح الكتاب كاملًا في قناة عين',lessonFilter:'ابحث عن درس…',noLessons:'دروس هذه المادة لم تُضف بعد. اكتب اسم الدرس وسنبحث لك عنه في قناة عين.',lessonName:'اسم الدرس',searchEin:'ابحث في قناة عين',loadingLessons:'جاري تحميل الدروس…',lessonsErr:'تعذّر تحميل الدروس. أعد المحاولة.',
 soon:'قريباً',notAvail:'ملف هذا الكتاب لم يُضف بعد',qLabel:'اكتب سؤالك',qPh:'مثال: ما هو قانون كبلر الأول؟',
@@ -3600,7 +3671,7 @@ heroT:'Ask your book<br>get the page',heroBtn:'Upload a book and ask',home:'Home
 pickStage:'Choose your stage',pickYear:'Choose a grade',pickTerm:'Choose a semester',pickSubject:'Choose a subject',yearsN:'academic years',subjectsN:'subjects',
 customTitle:'Upload your own book',customSub:'Any file (PDF, image, Word, PowerPoint, Excel, text...) of any size up to 500 MB. Upload once, ask as much as you like.',
 dropT:'Choose a file or image',dropS:'Up to 500 MB',uploading:'Uploading',ready:'Book ready',pagesN:'pages',tooBig:'File is larger than 500 MB.',
-ask:'Ask the book with AI',askHint:'Quick answer with page number and highlight',
+ask:'Ask the book with AI',askHint:'Quick answer with page number and highlight',sum:'Summarize the book',sumHint:'Summarize from page to page',sumFrom:'From page',sumTo:'To page',sumBtn:'Summarize',
 book:'Textbook (without solutions)',bookHint:'Open the full PDF',bookIen:'Book on Ein platform',bookIenHint:'File not added yet, open the official source',
 solved:'Solved book',solvedHint:'Textbook with solutions',videos:'Book explanation',videosHint:'Pick a lesson and go to its Ein explanation',pickLesson:'Pick a lesson',allLessons:'Full book explanation on the Ein channel',lessonFilter:'Search lessons…',noLessons:'Lessons for this subject are not added yet. Type a lesson name and we will search the Ein channel.',lessonName:'Lesson name',searchEin:'Search the Ein channel',loadingLessons:'Loading lessons…',lessonsErr:'Could not load lessons. Try again.',
 soon:'Soon',notAvail:'This book file has not been added yet',qLabel:'Type your question',qPh:'e.g. What is Kepler’s first law?',
@@ -3637,7 +3708,7 @@ const ICON={
  ext:'<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'};
 const ico=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 
-const PARENT={years:'home',terms:'years',subjects:'terms',subject:'subjects',lessons:'subject',ask:'subject',custom:'home'};
+const PARENT={years:'home',terms:'years',subjects:'terms',subject:'subjects',lessons:'subject',ask:'subject',summarize:'subject',custom:'home'};
 function go(view,patch){
   Object.assign(state,patch||{});state.view=view;
   history.pushState({view,stage:state.stage,year:state.year,term:state.term,subject:state.subject},'');
@@ -3647,7 +3718,7 @@ function back(){go(PARENT[state.view]||'home')}
 window.addEventListener('popstate',e=>{if(e.state){Object.assign(state,e.state)}else{state.view='home'}render()});
 function toggleLang(){state.lang=state.lang==='ar'?'en':'ar';render()}
 
-const ORDER=['home','years','terms','subjects','subject','lessons','ask'];
+const ORDER=['home','years','terms','subjects','subject','lessons','ask','summarize'];
 function crumbs(){
   const items=[];
   if(state.view==='custom'){items.push(t('customTitle'))}
@@ -3695,6 +3766,8 @@ const views={
   return `<div class="shero" style="--c:${colorOf(s.code)}"><span class="em">${emo(s.code)}</span><div><h2 class="k">${esc(nm(s))}</h2><p>${esc(nm(Y()))} · ${esc(nm(Tm()))}</p></div></div>`+
    (s.pdf?`<button class="row ai" onclick="go('ask')"><span class="ic">${ico('spark')}</span><span><b>${t('ask')}</b><small>${t('askHint')}</small></span><span class="ar">‹</span></button>`
          :rowOff('spark',t('ask'),t('notAvail')))+
+   (s.pdf?`<button class="row ai" onclick="go('summarize')"><span class="ic">${ico('book')}</span><span><b>${t('sum')}</b><small>${t('sumHint')}</small></span><span class="ar">‹</span></button>`
+         :rowOff('book',t('sum'),t('notAvail')))+
    (book?rowA(book,'book',t('book'),t('bookHint')):rowOff('book',t('book'),t('soon')))+
    (sol?rowA(sol,'check',t('solved'),t('solvedHint')):rowOff('check',t('solved'),t('soon')))+
    rowBtn("go('lessons')",'play',t('videos'),t('videosHint'))+
@@ -3704,6 +3777,12 @@ const views={
   const s=Sub();
   return `<div class="shero" style="--c:${colorOf(s.code)}"><span class="em">${emo(s.code)}</span><div><h2 class="k">${esc(nm(s))}</h2><p>${esc(nm(Y()))} · ${esc(nm(Tm()))}</p></div></div>
    <div id="lessonsList"><p class="hint">${t('loadingLessons')}</p></div>`;
+ },
+ summarize(){
+  return `<h2 class="h k">${esc(nm(Sub()))}</h2>
+   <div class="field"><label for="sf">${t('sumFrom')}</label><input class="inp" type="number" id="sf" min="1" inputmode="numeric" placeholder="1"></div>
+   <div class="field"><label for="st">${t('sumTo')}</label><input class="inp" type="number" id="st" min="1" inputmode="numeric" placeholder="10"></div>
+   <button class="btn" id="go" onclick="doSummarize()">${t('sumBtn')}</button><div id="out" aria-live="polite"></div>`;
  },
  ask(){
   return `<h2 class="h k">${esc(nm(Sub()))}</h2>
@@ -3715,7 +3794,11 @@ const views={
    <label class="drop">${ico('up')}<input type="file" id="f" onchange="pickFile(this.files[0])"><b>${t('dropT')}</b><small>${t('dropS')}</small></label>
    <div class="upst" id="upst">${upHTML()}</div>
    <div class="field"><label for="q">${t('qLabel')}</label><input class="inp" type="text" id="q" placeholder="${t('qPh')}" autocomplete="off" onkeydown="if(event.key==='Enter')doCustom()"></div>
-   <button class="btn" id="go" onclick="doCustom()">${t('search')}</button><div id="out" aria-live="polite"></div>`;
+   <button class="btn" id="go" onclick="doCustom()">${t('search')}</button>
+   <h2 class="h k" style="margin-top:22px">${t('sum')}</h2>
+   <div class="field"><label for="sf">${t('sumFrom')}</label><input class="inp" type="number" id="sf" min="1" inputmode="numeric" placeholder="1"></div>
+   <div class="field"><label for="st">${t('sumTo')}</label><input class="inp" type="number" id="st" min="1" inputmode="numeric" placeholder="10"></div>
+   <button class="btn" id="go2" onclick="doCustomSummarize()">${t('sumBtn')}</button><div id="out" aria-live="polite"></div>`;
  }
 };
 
@@ -3829,6 +3912,17 @@ function doAsk(){
   const c=encodeURIComponent(Sub().code),qq=encodeURIComponent(q);
   const hh=lastQA?`&history=${encodeURIComponent(lastQA)}`:"";
   runAsk(`/api/search?book_code=${c}&query=${qq}${hh}`);
+}
+function doSummarize(){
+  const f=parseInt($('sf').value),e=parseInt($('st').value);
+  if(!f||!e||e<f){$('sf').focus();return}
+  runAsk(`/api/summarize?book_code=${encodeURIComponent(Sub().code)}&from_page=${f}&to_page=${e}`);
+}
+function doCustomSummarize(){
+  if(!state.custom){$('f').click();return}
+  const f=parseInt($('sf').value),e=parseInt($('st').value);
+  if(!f||!e||e<f){$('sf').focus();return}
+  runAsk(`/api/custom/summarize?file_id=${state.custom.id}&from_page=${f}&to_page=${e}`);
 }
 function doCustom(){
   if(!state.custom){$('f').click();return}

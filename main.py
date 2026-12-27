@@ -3206,6 +3206,50 @@ def summarize_range(path, from_page, to_page):
             "note": f"تلخيص من صفحة {from_page} إلى صفحة {to_page}"}
 
 
+
+def summarize_whole(path):
+    """تلخيص الكتاب كاملاً: تلخيص كل جزء ثم دمجها بملخص واحد مرتب بالفصول."""
+    doc = fitz.open(path)
+    n = len(doc)
+    offsets = {}
+    for i in range(0, n, max(1, n // 25)):
+        p = printed_page_of(doc[i])
+        if p:
+            offsets[p - (i + 1)] = offsets.get(p - (i + 1), 0) + 1
+    offset = max(offsets, key=offsets.get) if offsets else 0
+    texts = [(doc[i].get_text() or "").strip() for i in range(n)]
+    scanned = sum(len(t) for t in texts) < 200
+    chunk = 15 if scanned else 40
+    parts = []
+    for start in range(0, n, chunk):
+        end = min(start + chunk, n)
+        if scanned:
+            pages = [{"label": f"صفحة {i + 1 + offset} من الكتاب (صورة):",
+                      "jpeg": render_jpeg(doc[i], 100)} for i in range(start, end)]
+        else:
+            pages = [{"label": f"صفحة {i + 1 + offset} من الكتاب:", "text": texts[i][:3000]}
+                     for i in range(start, end)]
+        instructions = (
+            f"لخّص صفحات الكتاب المرفقة من صفحة {start + 1 + offset} إلى صفحة {end + offset} بالعربية الفصحى السليمة. "
+            "اعتمد على الصفحات فقط. اذكر عناوين الدروس والفصول كما هي، وأهم النقاط والتعريفات والقوانين بالرموز بين $$...$$ مع رقم صفحتها، "
+            "باختصار دون حشو، لأن هذا جزء من ملخص كتاب كامل سيُدمج لاحقاً.")
+        raw, _p = run_models(pages, lambda provider: instructions, max_tokens=1800)
+        parts.append(raw.strip())
+    if len(parts) == 1:
+        return {"answer": parts[0], "page_number": 1 + offset,
+                "note": "تلخيص الكتاب كاملاً"}
+    joined = "\n\n".join(f"ملخص الجزء {i + 1}:\n{p}" for i, p in enumerate(parts))
+    instructions = (
+        "هذه ملخصات أجزاء كتاب مدرسي كامل بالترتيب. ادمجها بملخص واحد شامل ومرتب بالفصول والدروس كما في الكتاب، "
+        "بالعربية الفصحى السليمة إملائياً، دون حذف أي درس أو فكرة مهمة ودون تكرار. "
+        "لكل فصل أو درس: عنوانه، أهم نقاطه، وتعريفاته وقوانينه بالرموز بين $$...$$ مع رقم صفحتها إن ذُكر. "
+        "اختم بخلاصة عامة للكتاب بسطرين. لا تذكر أنك ذكاء اصطناعي ولا أن الملخص مدمج من أجزاء.")
+    raw, _p = run_models([{"label": "ملخصات أجزاء الكتاب:", "text": joined[:60000]}],
+                         lambda provider: instructions, max_tokens=3500)
+    return {"answer": raw.strip(), "page_number": 1 + offset,
+            "note": "تلخيص الكتاب كاملاً"}
+
+
 @app.get("/api/search")
 def search_in_book(request: Request, book_code: str = Query(...), query: str = Query(..., min_length=2, max_length=300), history: str = Query("", max_length=1200)):
     if not rate_ok(request, "ask", 1000):
@@ -3255,19 +3299,19 @@ def custom_ask(request: Request, file_id: str = Query(...), query: str = Query(.
 
 @app.get("/api/summarize")
 def summarize_book(request: Request, book_code: str = Query(...),
-                   from_page: int = Query(...), to_page: int = Query(...)):
+                   from_page: int = Query(1), to_page: int = Query(0), whole: int = Query(0)):
     if not rate_ok(request, "ask", 1000):
         return too_many()
     path = book_path(book_code)
     if not path:
         msg = "عذراً، الكتاب غير متوفر حالياً في المكتبة الرقمية."
         return JSONResponse(status_code=404, content={"error": msg, "error_ar": msg, "retry": False})
-    return respond(lambda: summarize_range(path, from_page, to_page))
+    return respond(lambda: summarize_whole(path) if whole else summarize_range(path, from_page, to_page))
 
 
 @app.get("/api/custom/summarize")
 def custom_summarize(request: Request, file_id: str = Query(...),
-                     from_page: int = Query(...), to_page: int = Query(...)):
+                     from_page: int = Query(1), to_page: int = Query(0), whole: int = Query(0)):
     if not rate_ok(request, "ask", 1000):
         return too_many()
     if not re.fullmatch(r"[0-9a-f]{40}", file_id):
@@ -3277,7 +3321,7 @@ def custom_summarize(request: Request, file_id: str = Query(...),
         msg = "انتهت صلاحية الملف المرفوع. أعد رفعه من فضلك."
         return JSONResponse(status_code=410, content={"error": msg, "error_ar": msg, "retry": False})
     os.utime(path, None)
-    return respond(lambda: summarize_range(path, from_page, to_page))
+    return respond(lambda: summarize_whole(path) if whole else summarize_range(path, from_page, to_page))
 
 
 # ───────────── لوحة الإدارة ─────────────
@@ -3659,7 +3703,7 @@ heroT:'اسأل كتابك<br>يجيبك بالصفحة',heroBtn:'ارفع كت�
 pickStage:'اختر مرحلتك',pickYear:'اختر الصف',pickTerm:'اختر الفصل الدراسي',pickSubject:'اختر المادة',yearsN:'سنوات دراسية',subjectsN:'مواد',
 customTitle:'ارفع كتابك الخاص',customSub:'أي ملف (PDF، صورة، Word، PowerPoint، Excel، نص...) بأي حجم حتى 500 ميجابايت. ارفعه مرة واحدة واسأل عنه بقدر ما تريد.',
 dropT:'اختر ملفاً أو صورة',dropS:'الحد الأعلى 500 ميجابايت',uploading:'جاري الرفع',ready:'الكتاب جاهز',pagesN:'صفحة',tooBig:'حجم الملف أكبر من 500 ميجابايت.',
-ask:'اسأل الكتاب بالذكاء الاصطناعي',askHint:'إجابة سريعة مع رقم الصفحة وتظليل الجواب',sum:'تلخيص الكتاب',sumHint:'لخّص من صفحة إلى صفحة',sumFrom:'من صفحة',sumTo:'إلى صفحة',sumBtn:'لخّص',
+ask:'اسأل الكتاب بالذكاء الاصطناعي',askHint:'إجابة سريعة مع رقم الصفحة وتظليل الجواب',sum:'تلخيص الكتاب',sumHint:'لخّص من صفحة إلى صفحة',sumFrom:'من صفحة',sumTo:'إلى صفحة',sumBtn:'لخّص',sumWhole:'تلخيص الكتاب كامل',
 book:'الكتاب (بدون حل)',bookHint:'افتح الكتاب PDF كاملاً',bookIen:'الكتاب من منصة عين',bookIenHint:'الملف لم يُضف بعد، افتح المصدر الرسمي',
 solved:'الكتاب محلول',solvedHint:'الكتاب مع الحلول',videos:'شرح الكتاب',videosHint:'اختر الدرس ويحوّلك لشرحه في قناة عين',pickLesson:'اختر الدرس',allLessons:'شرح الكتاب كاملًا في قناة عين',lessonFilter:'ابحث عن درس…',noLessons:'دروس هذه المادة لم تُضف بعد. اكتب اسم الدرس وسنبحث لك عنه في قناة عين.',lessonName:'اسم الدرس',searchEin:'ابحث في قناة عين',loadingLessons:'جاري تحميل الدروس…',lessonsErr:'تعذّر تحميل الدروس. أعد المحاولة.',
 soon:'قريباً',notAvail:'ملف هذا الكتاب لم يُضف بعد',qLabel:'اكتب سؤالك',qPh:'مثال: ما هو قانون كبلر الأول؟',
@@ -3671,7 +3715,7 @@ heroT:'Ask your book<br>get the page',heroBtn:'Upload a book and ask',home:'Home
 pickStage:'Choose your stage',pickYear:'Choose a grade',pickTerm:'Choose a semester',pickSubject:'Choose a subject',yearsN:'academic years',subjectsN:'subjects',
 customTitle:'Upload your own book',customSub:'Any file (PDF, image, Word, PowerPoint, Excel, text...) of any size up to 500 MB. Upload once, ask as much as you like.',
 dropT:'Choose a file or image',dropS:'Up to 500 MB',uploading:'Uploading',ready:'Book ready',pagesN:'pages',tooBig:'File is larger than 500 MB.',
-ask:'Ask the book with AI',askHint:'Quick answer with page number and highlight',sum:'Summarize the book',sumHint:'Summarize from page to page',sumFrom:'From page',sumTo:'To page',sumBtn:'Summarize',
+ask:'Ask the book with AI',askHint:'Quick answer with page number and highlight',sum:'Summarize the book',sumHint:'Summarize from page to page',sumFrom:'From page',sumTo:'To page',sumBtn:'Summarize',sumWhole:'Summarize the whole book',
 book:'Textbook (without solutions)',bookHint:'Open the full PDF',bookIen:'Book on Ein platform',bookIenHint:'File not added yet, open the official source',
 solved:'Solved book',solvedHint:'Textbook with solutions',videos:'Book explanation',videosHint:'Pick a lesson and go to its Ein explanation',pickLesson:'Pick a lesson',allLessons:'Full book explanation on the Ein channel',lessonFilter:'Search lessons…',noLessons:'Lessons for this subject are not added yet. Type a lesson name and we will search the Ein channel.',lessonName:'Lesson name',searchEin:'Search the Ein channel',loadingLessons:'Loading lessons…',lessonsErr:'Could not load lessons. Try again.',
 soon:'Soon',notAvail:'This book file has not been added yet',qLabel:'Type your question',qPh:'e.g. What is Kepler’s first law?',
@@ -3782,7 +3826,8 @@ const views={
   return `<h2 class="h k">${esc(nm(Sub()))}</h2>
    <div class="field"><label for="sf">${t('sumFrom')}</label><input class="inp" type="number" id="sf" min="1" inputmode="numeric" placeholder="1"></div>
    <div class="field"><label for="st">${t('sumTo')}</label><input class="inp" type="number" id="st" min="1" inputmode="numeric" placeholder="10"></div>
-   <button class="btn" id="go" onclick="doSummarize()">${t('sumBtn')}</button><div id="out" aria-live="polite"></div>`;
+   <button class="btn" id="go" onclick="doSummarize()">${t('sumBtn')}</button>
+   <button class="btn alt" id="go2" onclick="doSummarizeWhole()" style="margin-top:10px">${t('sumWhole')}</button><div id="out" aria-live="polite"></div>`;
  },
  ask(){
   return `<h2 class="h k">${esc(nm(Sub()))}</h2>
@@ -3798,7 +3843,8 @@ const views={
    <h2 class="h k" style="margin-top:22px">${t('sum')}</h2>
    <div class="field"><label for="sf">${t('sumFrom')}</label><input class="inp" type="number" id="sf" min="1" inputmode="numeric" placeholder="1"></div>
    <div class="field"><label for="st">${t('sumTo')}</label><input class="inp" type="number" id="st" min="1" inputmode="numeric" placeholder="10"></div>
-   <button class="btn" id="go2" onclick="doCustomSummarize()">${t('sumBtn')}</button><div id="out" aria-live="polite"></div>`;
+   <button class="btn" id="go2" onclick="doCustomSummarize()">${t('sumBtn')}</button>
+   <button class="btn alt" id="go3" onclick="doCustomSummarizeWhole()" style="margin-top:10px">${t('sumWhole')}</button><div id="out" aria-live="polite"></div>`;
  }
 };
 
@@ -3923,6 +3969,13 @@ function doCustomSummarize(){
   const f=parseInt($('sf').value),e=parseInt($('st').value);
   if(!f||!e||e<f){$('sf').focus();return}
   runAsk(`/api/custom/summarize?file_id=${state.custom.id}&from_page=${f}&to_page=${e}`);
+}
+function doSummarizeWhole(){
+  runAsk(`/api/summarize?book_code=${encodeURIComponent(Sub().code)}&whole=1`);
+}
+function doCustomSummarizeWhole(){
+  if(!state.custom){$('f').click();return}
+  runAsk(`/api/custom/summarize?file_id=${state.custom.id}&whole=1`);
 }
 function doCustom(){
   if(!state.custom){$('f').click();return}
